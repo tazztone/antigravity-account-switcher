@@ -487,6 +487,73 @@
     return allRules.filter(r => r && r.discovered !== false);
   }
 
+  function isNonRoutableInternalModel(modelId) {
+    const mid = (modelId || '').toLowerCase();
+    return mid.startsWith('tab_') || mid.startsWith('chat_');
+  }
+
+  function classifyAccountRules(acc) {
+    const rules = getVisibleAccountModelRules(acc);
+    const primaryRules = { claude: [], gemini: [] };
+    const legacyRules = { claude: [], gemini: [] };
+    const primaryBases = { claude: new Set(), gemini: new Set() };
+    const hasPickerMetadata = rules.some(r => r && r.in_picker === true);
+
+    const routable = [];
+    rules.forEach(r => {
+      const bucket = getModelRuleBucket(r);
+      if (!bucket || !primaryRules[bucket]) return;
+      const mid = (r.model_id || r.id || '').toLowerCase();
+      if (isNonRoutableInternalModel(mid)) return;
+      const { baseName } = parseModelTierInfo(r);
+      const baseKey = (baseName || mid).toLowerCase();
+      routable.push({ r, bucket, mid, baseKey });
+      if (!isInternalOrPreviewModel(mid) && (!hasPickerMetadata || r.in_picker === true)) {
+        primaryBases[bucket].add(baseKey);
+      }
+    });
+
+    routable.forEach(({ r, bucket, baseKey }) => {
+      if (primaryBases[bucket].has(baseKey)) {
+        primaryRules[bucket].push(r);
+      } else {
+        legacyRules[bucket].push(r);
+      }
+    });
+
+    return { rules, primaryRules, legacyRules };
+  }
+
+  function countAccountPinnedGroups(acc) {
+    if (!acc || !Array.isArray(acc.active_models) || acc.active_models.length === 0) return 0;
+    const activeSet = new Set(acc.active_models.map(normalizeModelId));
+    const { rules, primaryRules, legacyRules } = classifyAccountRules(acc);
+    if (rules.length === 0) return acc.active_models.length;
+    const pinnedBases = new Set();
+    [...primaryRules.claude, ...primaryRules.gemini, ...legacyRules.claude, ...legacyRules.gemini].forEach(r => {
+      if (activeSet.has(normalizeModelId(r.model_id))) {
+        const { baseName } = parseModelTierInfo(r);
+        pinnedBases.add((baseName || r.model_id || '').toLowerCase());
+      }
+    });
+    return pinnedBases.size;
+  }
+
+  function updateAccountPoolSubtext() {
+    const accountsSubtext = document.getElementById('accounts-stat-subtext');
+    if (!accountsSubtext || !Array.isArray(rawAccountsData) || rawAccountsData.length === 0) return;
+    const healthy = rawAccountsData.filter(a => a.status !== 'disabled' && a.status !== 'error');
+    const routingCount = healthy.filter(a => (Array.isArray(a.active_categories) && a.active_categories.length > 0) || countAccountPinnedGroups(a) > 0).length;
+    const standby = Math.max(0, healthy.length - routingCount);
+    if (healthy.length <= 1) {
+      accountsSubtext.textContent = 'Single account routing';
+    } else if (standby > 0) {
+      accountsSubtext.textContent = `${routingCount} active • ${standby} standby failover target${standby === 1 ? '' : 's'}`;
+    } else {
+      accountsSubtext.textContent = `${routingCount} active routing`;
+    }
+  }
+
   function computeExclusiveModelMap() {
     const enabledAccounts = (rawAccountsData || []).filter(a => a.status !== 'disabled');
     if (enabledAccounts.length < 2) {
@@ -498,12 +565,10 @@
 
     enabledAccounts.forEach(acc => {
       const disabledCats = acc.disabled_categories || [];
-      const visibleRules = getVisibleAccountModelRules(acc);
-      const hasPickerMeta = visibleRules.some(x => x && x.in_picker === true);
-      visibleRules.forEach(r => {
+      const { primaryRules } = classifyAccountRules(acc);
+      [...primaryRules.claude, ...primaryRules.gemini].forEach(r => {
         if (r.enabled === false) return;
         const mid = (r.model_id || '').trim();
-        if (isInternalOrPreviewModel(mid) || (hasPickerMeta && r.in_picker !== true)) return;
         const g = getModelRuleBucket(r);
         if (!g) return;
         const catMap = { claude: 'claude_gpt', gemini: 'gemini' };
@@ -559,6 +624,7 @@
       accountsGrid.appendChild(card);
     });
 
+    updateAccountPoolSubtext();
     requestAnimationFrame(() => drawPoolCircuits());
   }
 
@@ -785,8 +851,8 @@
     const activeCats = acc.active_categories || [];
     const disabledCats = acc.disabled_categories || [];
 
-    // Model rules categorized by bucket
-    const rules = getVisibleAccountModelRules(acc);
+    // Model rules categorized by bucket (grouped by baseName before primary/legacy split)
+    const { rules, primaryRules, legacyRules } = classifyAccountRules(acc);
 
     function formatTierLabel(tier) {
       const t = tier.toLowerCase();
@@ -798,21 +864,6 @@
       if (t === 'thinking' || t === 'think') return 'Think';
       return tier;
     }
-
-    const primaryRules = { claude: [], gemini: [] };
-    const legacyRules = { claude: [], gemini: [] };
-    const hasPickerMetadata = rules.some(r => r && r.in_picker === true);
-    rules.forEach(r => {
-      const bucket = getModelRuleBucket(r);
-      if (!bucket || !primaryRules[bucket]) return;
-      const mid = (r.model_id || r.id || '').toLowerCase();
-      const isLegacy = isInternalOrPreviewModel(mid) || (hasPickerMetadata && r.in_picker !== true);
-      if (isLegacy) {
-        legacyRules[bucket].push(r);
-      } else {
-        primaryRules[bucket].push(r);
-      }
-    });
 
     const isClaudeExhausted = isBucketDepleted(claude5h) || isBucketDepleted(claudeWeekly);
     const isGeminiExhausted = isBucketDepleted(gemini5h) || isBucketDepleted(geminiWeekly);
@@ -1114,9 +1165,12 @@
           </div>
       ` : '';
 
+      const legacyPinnedPill = leg.pinnedCount > 0
+        ? `<span class="internal-models-pinned-pill">● ${leg.pinnedCount} pinned</span>`
+        : '';
       const legacyHtml = leg.count > 0 ? `
           <details class="internal-models-drawer">
-            <summary class="internal-models-summary">Legacy / Background Models (${leg.count})</summary>
+            <summary class="internal-models-summary">Legacy / Background Models (${leg.count})${legacyPinnedPill}</summary>
             <div class="internal-models-rows">
               ${leg.html}
             </div>
@@ -1171,7 +1225,7 @@
         </div>
         ${renderQuotaRow('5-Hour Sliding Limit', claude5h)}
         ${renderQuotaRow('Weekly Sliding Limit', claudeWeekly)}
-        ${claudeModels.html}
+        ${claudeModels.html || (isClaudeUnentitled ? '<div class="category-unentitled-empty">No Claude &amp; GPT entitlement on this account</div>' : '')}
       </div>
 
       <div class="quota-slot-tail">
@@ -1183,7 +1237,7 @@
           </div>
           ${renderQuotaRow('5-Hour Sliding Limit', gemini5h)}
           ${renderQuotaRow('Weekly Sliding Limit', geminiWeekly)}
-          ${geminiModels.html}
+          ${geminiModels.html || (isGeminiUnentitled ? '<div class="category-unentitled-empty">No Gemini entitlement on this account</div>' : '')}
         </div>
 
         ${extraHtml}
@@ -1234,6 +1288,13 @@
 
     const cardTitle = isPrivacyMode ? '[Protected in Privacy Mode]' : escapeHtml(acc.email);
     const copyTitle = isPrivacyMode ? 'Copy redacted email' : 'Copy email address';
+    const singleEntitledCat = entitledCats.length === 1 ? entitledCats[0] : 'all';
+    const singleEntitledLabel = singleEntitledCat === 'claude_gpt' ? 'Claude & GPT' : 'Gemini';
+    const activateBtnLabel = singleEntitledCat === 'all' ? 'Activate All Categories' : `Activate ${singleEntitledLabel}`;
+    const activateBtnTitle = singleEntitledCat === 'all'
+      ? 'Activate all model categories on this account'
+      : `Activate ${singleEntitledLabel} on this account`;
+    const activePillLabel = singleEntitledCat === 'all' ? 'All Categories Active' : `${singleEntitledLabel} Active`;
 
     card.innerHTML = `
       <div class="account-header">
@@ -1265,15 +1326,15 @@
       <div class="account-actions">
         ${isActive && allEntitledActive ? `
           <div class="active-pill" aria-current="true">
-            All Categories Active
+            ${escapeHtml(activePillLabel)}
           </div>
         ` : (!isActive && allEntitledActive ? `
-          <button class="btn btn-primary btn-switch-account" data-id="${escapeHtml(acc.id)}" style="flex: 1;" title="Synchronize this account as primary active proxy login">
+          <button class="btn btn-primary btn-switch-account" data-id="${escapeHtml(acc.id)}" data-category="${singleEntitledCat}" style="flex: 1;" title="Synchronize this account as primary active proxy login">
             Set as Primary Active
           </button>
         ` : `
-          <button class="btn btn-secondary btn-switch-account" data-id="${escapeHtml(acc.id)}" style="flex: 1;" title="Activate all model categories on this account">
-            Activate All Categories
+          <button class="btn btn-secondary btn-switch-account" data-id="${escapeHtml(acc.id)}" data-category="${singleEntitledCat}" style="flex: 1;" title="${escapeHtml(activateBtnTitle)}">
+            ${escapeHtml(activateBtnLabel)}
           </button>
         `)}
         <button class="btn btn-danger-subtle btn-delete-account" data-id="${escapeHtml(acc.id)}" title="Remove Account" aria-label="Remove Account">
@@ -1372,7 +1433,7 @@
     // Bind switch button
     const switchBtn = card.querySelector('.btn-switch-account');
     if (switchBtn) {
-      switchBtn.addEventListener('click', () => handleSwitchAccount(acc.id));
+      switchBtn.addEventListener('click', () => handleSwitchAccount(acc.id, switchBtn.dataset.category || 'all'));
     }
 
     card.querySelectorAll('.pill-label-zone').forEach(btn => {
@@ -3413,7 +3474,7 @@
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
     const ss = String(now.getSeconds()).padStart(2, '0');
-    el.textContent = `Last synced ${hh}:${mm}:${ss} • Auto 60s`;
+    el.textContent = `Last synced ${hh}:${mm}:${ss} • Auto 30s`;
   }
 
   function renderFallbackPolicyBar() {
@@ -3453,6 +3514,14 @@
       const email = isPrivacyMode ? '[redacted]' : acc.email;
       return `<span class="route-cat-chip"><span class="route-cat-chip-name">${c.label}:</span><span class="route-cat-chip-account${isPrivacyMode ? ' blurred-email' : ''}">${escapeHtml(email)}</span></span>`;
     }).filter(Boolean);
+
+    (rawAccountsData || []).forEach(acc => {
+      const pinCount = countAccountPinnedGroups(acc);
+      if (pinCount > 0) {
+        const email = isPrivacyMode ? '[redacted]' : acc.email;
+        chips.push(`<span class="route-cat-chip route-cat-chip-pin"><span class="route-cat-chip-name">Pins (${pinCount}):</span><span class="route-cat-chip-account${isPrivacyMode ? ' blurred-email' : ''}">${escapeHtml(email)}</span></span>`);
+      }
+    });
 
     container.innerHTML = chips.join('');
   }

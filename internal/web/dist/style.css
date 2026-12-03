@@ -728,8 +728,10 @@ body {
   }
   .account-card {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     grid-row: span 4;
+    justify-content: stretch;
     gap: 0.75rem;
     z-index: 2;
   }
@@ -820,6 +822,27 @@ body {
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   user-select: none;
+}
+
+.category-unentitled-empty {
+  margin-top: auto;
+  padding: 0.65rem 0.25rem;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.internal-models-pinned-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 9999px;
+  font-size: 0.6rem;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #34d399;
 }
 
 .quota-group-header {
