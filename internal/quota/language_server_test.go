@@ -334,3 +334,46 @@ func TestDiscoverAvailableModels_EmptyToken(t *testing.T) {
 	defer cancel()
 	_ = DiscoverAvailableModels(ctx, "")
 }
+
+func TestExtractModels_SetsInPickerFromAgentModelSorts(t *testing.T) {
+	payload := &modelsPayload{
+		Models: map[string]modelPayloadItem{
+			"gemini-4-hydrogen-high": {DisplayName: "Gemini 4 Hydrogen (High)", Recommended: true},
+			"gemini-2.5-flash":       {DisplayName: "Gemini 3.5 Flash Lite"},
+			"gemini-2.5-flash-lite":  {DisplayName: "Gemini 3.5 Flash Lite"},
+		},
+		AgentModelSorts: []struct {
+			DisplayName string `json:"displayName"`
+			Groups      []struct {
+				ModelIDs []string `json:"modelIds"`
+			} `json:"groups"`
+		}{
+			{
+				DisplayName: "Recommended",
+				Groups: []struct {
+					ModelIDs []string `json:"modelIds"`
+				}{
+					{ModelIDs: []string{"gemini-4-hydrogen-high"}},
+				},
+			},
+		},
+	}
+
+	models, err := extractModels(payload)
+	if err != nil {
+		t.Fatalf("extractModels: %v", err)
+	}
+	byID := make(map[string]bool, len(models))
+	for _, m := range models {
+		byID[m.ID] = m.InPicker
+	}
+	if !byID["gemini-4-hydrogen-high"] {
+		t.Errorf("expected gemini-4-hydrogen-high to have InPicker=true")
+	}
+	if byID["gemini-2.5-flash"] {
+		t.Errorf("expected unsorted gemini-2.5-flash to have InPicker=false")
+	}
+	if byID["gemini-2.5-flash-lite"] {
+		t.Errorf("expected unsorted gemini-2.5-flash-lite to have InPicker=false")
+	}
+}

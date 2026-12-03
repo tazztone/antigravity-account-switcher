@@ -370,6 +370,7 @@ func extractModels(p *modelsPayload) ([]*domain.ModelInfo, error) {
 					DisplayName: dName,
 					Category:    categorizeModelID(mid),
 					Recommended: isRecGroup || modelMeta.Recommended,
+					InPicker:    true,
 				})
 			}
 		}
@@ -400,6 +401,7 @@ func extractModels(p *modelsPayload) ([]*domain.ModelInfo, error) {
 			DisplayName: dName,
 			Category:    categorizeModelID(mid),
 			Recommended: !isInternal && modelMeta.Recommended,
+			InPicker:    false,
 		})
 	}
 
@@ -554,21 +556,21 @@ func categorizeModelID(id string) string {
 // DefaultModelCatalog provides the standard catalog of Antigravity 2.0 models.
 func DefaultModelCatalog() []*domain.ModelInfo {
 	return []*domain.ModelInfo{
-		{ID: "gemini-3.8-flash-high", DisplayName: "Gemini 3.8 Flash (High)", Category: "gemini", Recommended: true},
-		{ID: "gemini-3.8-flash-medium", DisplayName: "Gemini 3.8 Flash (Medium)", Category: "gemini", Recommended: true},
-		{ID: "gemini-3.7-flash-high", DisplayName: "Gemini 3.7 Flash (High)", Category: "gemini", Recommended: true},
-		{ID: "gemini-3.7-flash-medium", DisplayName: "Gemini 3.7 Flash (Medium)", Category: "gemini", Recommended: true},
-		{ID: "gemini-3.6-flash-medium", DisplayName: "Gemini 3.6 Flash (Medium)", Category: "gemini", Recommended: true},
-		{ID: "gemini-pro-agent", DisplayName: "Gemini 3.1 Pro (High)", Category: "gemini", Recommended: true},
-		{ID: "gemini-3.1-pro-low", DisplayName: "Gemini 3.1 Pro (Low)", Category: "gemini", Recommended: true},
-		{ID: "gemini-2.5-pro", DisplayName: "Gemini 2.5 Pro", Category: "gemini", Recommended: false},
-		{ID: "gemini-2.5-flash", DisplayName: "Gemini 2.5 Flash", Category: "gemini", Recommended: false},
-		{ID: "gemini-4-argon-high", DisplayName: "Gemini 4 Argon (High)", Category: "gemini", Recommended: true},
-		{ID: "gemini-4-argon-medium", DisplayName: "Gemini 4 Argon (Medium)", Category: "gemini", Recommended: true},
-		{ID: "gemini-4-argon-low", DisplayName: "Gemini 4 Argon (Low)", Category: "gemini", Recommended: true},
-		{ID: "claude-sonnet-4-6", DisplayName: "Claude Sonnet 4.6 (Thinking)", Category: "claude_gpt", Recommended: true},
-		{ID: "claude-opus-4-6-thinking", DisplayName: "Claude Opus 4.6 (Thinking)", Category: "claude_gpt", Recommended: true},
-		{ID: "gpt-oss-120b-medium", DisplayName: "GPT-OSS 120B (Medium)", Category: "claude_gpt", Recommended: true},
+		{ID: "gemini-3.8-flash-high", DisplayName: "Gemini 3.8 Flash (High)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-3.8-flash-medium", DisplayName: "Gemini 3.8 Flash (Medium)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-3.7-flash-high", DisplayName: "Gemini 3.7 Flash (High)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-3.7-flash-medium", DisplayName: "Gemini 3.7 Flash (Medium)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-3.6-flash-medium", DisplayName: "Gemini 3.6 Flash (Medium)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-pro-agent", DisplayName: "Gemini 3.1 Pro (High)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-3.1-pro-low", DisplayName: "Gemini 3.1 Pro (Low)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-2.5-pro", DisplayName: "Gemini 2.5 Pro", Category: "gemini", Recommended: false, InPicker: false},
+		{ID: "gemini-2.5-flash", DisplayName: "Gemini 2.5 Flash", Category: "gemini", Recommended: false, InPicker: false},
+		{ID: "gemini-4-argon-high", DisplayName: "Gemini 4 Argon (High)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-4-argon-medium", DisplayName: "Gemini 4 Argon (Medium)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "gemini-4-argon-low", DisplayName: "Gemini 4 Argon (Low)", Category: "gemini", Recommended: true, InPicker: true},
+		{ID: "claude-sonnet-4-6", DisplayName: "Claude Sonnet 4.6 (Thinking)", Category: "claude_gpt", Recommended: true, InPicker: true},
+		{ID: "claude-opus-4-6-thinking", DisplayName: "Claude Opus 4.6 (Thinking)", Category: "claude_gpt", Recommended: true, InPicker: true},
+		{ID: "gpt-oss-120b-medium", DisplayName: "GPT-OSS 120B (Medium)", Category: "claude_gpt", Recommended: true, InPicker: true},
 	}
 }
 

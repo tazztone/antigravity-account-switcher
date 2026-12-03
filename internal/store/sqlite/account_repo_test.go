@@ -679,3 +679,53 @@ func TestUpsertAccountModels_PrunesStaleModelPriorityPins(t *testing.T) {
 		t.Fatalf("expected stale discovered=0 pin to be omitted, got %+v", afterStalePin[acc.ID])
 	}
 }
+
+func TestUpsertAccountModels_PersistsAndUpdatesInPicker(t *testing.T) {
+	_, accRepo, _, _, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	acc := &domain.Account{ID: "acc-picker", Email: "picker@example.com", RefreshToken: "rt-pk", Status: domain.AccountStatusActive}
+	if err := accRepo.Create(ctx, acc); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if err := accRepo.UpsertAccountModels(ctx, acc.ID, []*domain.ModelInfo{
+		{ID: "gemini-4-hydrogen-high", DisplayName: "Gemini 4 Hydrogen (High)", Category: "gemini", InPicker: true},
+		{ID: "gemini-2.5-flash", DisplayName: "Gemini 3.5 Flash Lite (gemini-2.5-flash)", Category: "gemini", InPicker: false},
+	}); err != nil {
+		t.Fatalf("UpsertAccountModels: %v", err)
+	}
+
+	rules, err := accRepo.ListAccountModelRules(ctx, acc.ID)
+	if err != nil {
+		t.Fatalf("ListAccountModelRules: %v", err)
+	}
+	byID := make(map[string]*domain.AccountModelRule, len(rules))
+	for _, r := range rules {
+		byID[r.ModelID] = r
+	}
+	if !byID["gemini-4-hydrogen-high"].InPicker {
+		t.Errorf("expected gemini-4-hydrogen-high InPicker=true")
+	}
+	if byID["gemini-2.5-flash"].InPicker {
+		t.Errorf("expected gemini-2.5-flash InPicker=false")
+	}
+
+	// Verify ON CONFLICT updates in_picker.
+	if err := accRepo.UpsertAccountModels(ctx, acc.ID, []*domain.ModelInfo{
+		{ID: "gemini-4-hydrogen-high", DisplayName: "Gemini 4 Hydrogen (High)", Category: "gemini", InPicker: false},
+		{ID: "gemini-2.5-flash", DisplayName: "Gemini 3.5 Flash Lite (gemini-2.5-flash)", Category: "gemini", InPicker: true},
+	}); err != nil {
+		t.Fatalf("UpsertAccountModels(update): %v", err)
+	}
+	rules2, _ := accRepo.ListAccountModelRules(ctx, acc.ID)
+	for _, r := range rules2 {
+		byID[r.ModelID] = r
+	}
+	if byID["gemini-4-hydrogen-high"].InPicker {
+		t.Errorf("expected gemini-4-hydrogen-high InPicker updated to false")
+	}
+	if !byID["gemini-2.5-flash"].InPicker {
+		t.Errorf("expected gemini-2.5-flash InPicker updated to true")
+	}
+}

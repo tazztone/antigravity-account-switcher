@@ -261,6 +261,14 @@ ALTER TABLE model_pricing_overrides ADD COLUMN long_context_input_multiplier REA
 ALTER TABLE model_pricing_overrides ADD COLUMN long_context_output_multiplier REAL NOT NULL DEFAULT 1.0;
 `,
 	},
+	{
+		Version:     11,
+		Description: "account_model_rules_in_picker",
+		SQL: `
+-- 15. Track whether a discovered model appears in upstream agentModelSorts (IDE picker)
+ALTER TABLE account_model_rules ADD COLUMN in_picker INTEGER NOT NULL DEFAULT 0;
+`,
+	},
 }
 
 // Migrate applies all pending schema migrations to the database.

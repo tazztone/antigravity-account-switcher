@@ -12,6 +12,7 @@ type ModelInfo struct {
 	DisplayName string `json:"display_name"`
 	Category    string `json:"category"` // "gemini" or "claude_gpt"
 	Recommended bool   `json:"recommended"`
+	InPicker    bool   `json:"in_picker,omitempty"`
 }
 
 // IsInternalOrPreview returns true if the model represents an internal, tab, or experimental endpoint.
@@ -45,6 +46,7 @@ type AccountModelRule struct {
 	Category    string    `json:"category"`
 	Enabled     bool      `json:"enabled"`
 	Discovered  bool      `json:"discovered"`
+	InPicker    bool      `json:"in_picker,omitempty"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 

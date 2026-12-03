@@ -603,13 +603,14 @@ func (r *AccountRepository) UpsertAccountModels(ctx context.Context, accountID s
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO account_model_rules (account_id, model_id, display_name, category, enabled, fallback_account_id, updated_at, discovered)
-		VALUES (?, ?, ?, ?, 1, '', ?, 1)
+		INSERT INTO account_model_rules (account_id, model_id, display_name, category, enabled, fallback_account_id, updated_at, discovered, in_picker)
+		VALUES (?, ?, ?, ?, 1, '', ?, 1, ?)
 		ON CONFLICT(account_id, model_id) DO UPDATE SET
 			display_name = excluded.display_name,
 			category = excluded.category,
 			updated_at = excluded.updated_at,
-			discovered = 1
+			discovered = 1,
+			in_picker = excluded.in_picker
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to prepare upsert: %w", err)
@@ -629,7 +630,11 @@ func (r *AccountRepository) UpsertAccountModels(ctx context.Context, accountID s
 		if category == "" {
 			category = domain.CategoryUnknown.String()
 		}
-		if _, err := stmt.ExecContext(ctx, accountID, m.ID, displayName, category, nowStr); err != nil {
+		inPickerInt := 0
+		if m.InPicker {
+			inPickerInt = 1
+		}
+		if _, err := stmt.ExecContext(ctx, accountID, m.ID, displayName, category, nowStr, inPickerInt); err != nil {
 			return fmt.Errorf("failed to upsert model rule %s: %w", m.ID, err)
 		}
 		freshIDs = append(freshIDs, m.ID)
@@ -695,7 +700,7 @@ func (r *AccountRepository) UpsertAccountModels(ctx context.Context, accountID s
 // ListAccountModelRules returns per-model eligibility rules for an account.
 func (r *AccountRepository) ListAccountModelRules(ctx context.Context, accountID string) ([]*domain.AccountModelRule, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT account_id, model_id, display_name, category, enabled, discovered, updated_at
+		SELECT account_id, model_id, display_name, category, enabled, discovered, in_picker, updated_at
 		FROM account_model_rules
 		WHERE account_id = ?
 		ORDER BY model_id ASC
@@ -708,13 +713,14 @@ func (r *AccountRepository) ListAccountModelRules(ctx context.Context, accountID
 	var result []*domain.AccountModelRule
 	for rows.Next() {
 		var rule domain.AccountModelRule
-		var enabledInt, discoveredInt int
+		var enabledInt, discoveredInt, inPickerInt int
 		var updatedStr string
-		if err := rows.Scan(&rule.AccountID, &rule.ModelID, &rule.DisplayName, &rule.Category, &enabledInt, &discoveredInt, &updatedStr); err != nil {
+		if err := rows.Scan(&rule.AccountID, &rule.ModelID, &rule.DisplayName, &rule.Category, &enabledInt, &discoveredInt, &inPickerInt, &updatedStr); err != nil {
 			return nil, fmt.Errorf("failed to scan account model rule: %w", err)
 		}
 		rule.Enabled = enabledInt == 1
 		rule.Discovered = discoveredInt == 1
+		rule.InPicker = inPickerInt == 1
 		rule.UpdatedAt, _ = parseDBTime(updatedStr)
 		result = append(result, &rule)
 	}
