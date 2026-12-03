@@ -1010,31 +1010,44 @@ func (f *FailoverEngine) HandleExhaustion(
 	isPrimary := f.isPrimaryModelLocked(failedModel)
 	isSecondary := f.isSecondaryModelLocked(failedModel)
 
-	// 1. Anti-stampede check: Did another concurrent request already rotate away from acc for this category?
-	var currentActive *domain.Account
-	if failedCat != CategoryUnknown {
-		currentActive, err = f.accountRepo.GetActiveForCategory(ctx, failedCat)
-	} else {
-		currentActive, err = f.accountRepo.GetActive(ctx)
+	normFailedModel := NormalizeModelName(failedModel)
+	alreadyMarked := (failedCat != CategoryUnknown && f.isCategoryExhaustedLocked(acc.ID, failedCat)) ||
+		(normFailedModel != "" && f.isModelExhaustedLocked(acc.ID, normFailedModel))
+	if !alreadyMarked && failedCat == CategoryUnknown {
+		if stored, gErr := f.accountRepo.GetByID(ctx, acc.ID); gErr == nil && stored != nil && stored.Status == domain.AccountStatusExhausted {
+			alreadyMarked = true
+		}
 	}
-	avail := false
-	if err == nil && currentActive != nil && currentActive.ID != acc.ID {
+
+	// 1. Anti-stampede check: Did another concurrent request already rotate away from acc for this category?
+	// Only short-circuit if acc is already marked exhausted; otherwise (e.g. a per-model priority pin
+	// failing over to a different category owner) we must still record acc's exhaustion and cooldown.
+	if alreadyMarked {
+		var currentActive *domain.Account
 		if failedCat != CategoryUnknown {
-			if ca, aErr := f.accountRepo.IsAccountAvailableForCategory(ctx, currentActive.ID, failedCat); aErr == nil {
-				avail = ca
+			currentActive, err = f.accountRepo.GetActiveForCategory(ctx, failedCat)
+		} else {
+			currentActive, err = f.accountRepo.GetActive(ctx)
+		}
+		avail := false
+		if err == nil && currentActive != nil && currentActive.ID != acc.ID {
+			if failedCat != CategoryUnknown {
+				if ca, aErr := f.accountRepo.IsAccountAvailableForCategory(ctx, currentActive.ID, failedCat); aErr == nil {
+					avail = ca
+				} else {
+					avail = currentActive.IsAvailable()
+				}
 			} else {
 				avail = currentActive.IsAvailable()
 			}
-		} else {
-			avail = currentActive.IsAvailable()
 		}
-	}
-	target := failedModel
-	if f.fallbackSecondaryEnabled && (isPrimary || isSecondary) {
-		target = primary
-	}
-	if avail && f.eligibleForModel(ctx, currentActive.ID, target) {
-		return ActionRotateAccount, target, currentActive, nil
+		target := failedModel
+		if f.fallbackSecondaryEnabled && (isPrimary || isSecondary) {
+			target = primary
+		}
+		if avail && f.eligibleForModel(ctx, currentActive.ID, target) {
+			return ActionRotateAccount, target, currentActive, nil
+		}
 	}
 
 	// 2. If fallback is disabled or no model was requested, rotate immediately to next account for this category

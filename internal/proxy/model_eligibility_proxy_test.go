@@ -414,14 +414,19 @@ func TestProxy_ModelPriorityPin_OverridesCategoryBucket(t *testing.T) {
 }
 
 func TestProxy_ModelPriorityPin_FailsOverToCategoryActiveOn429AndPreservesPin(t *testing.T) {
+	var trialAttempts atomic.Int32
 	f := newTwoAccountPool(t, func(token, body string) (int, string) {
 		if token == "trial-token" {
+			trialAttempts.Add(1)
 			return http.StatusTooManyRequests, `{"error":{"code":429,"message":"RESOURCE_EXHAUSTED","status":"RESOURCE_EXHAUSTED"}}`
 		}
 		return http.StatusOK, `{"token":"` + token + `"}`
 	})
 
 	f.seedModels(t, "acc-paid",
+		&domain.ModelInfo{ID: "gemini-3.8-flash", DisplayName: "Gemini 3.8 Flash", Category: "gemini"},
+	)
+	f.seedModels(t, "acc-trial",
 		&domain.ModelInfo{ID: "gemini-3.8-flash", DisplayName: "Gemini 3.8 Flash", Category: "gemini"},
 	)
 	if err := f.repo.SetActiveForCategory(f.ctx, domain.CategoryGemini, "acc-paid"); err != nil {
@@ -438,6 +443,9 @@ func TestProxy_ModelPriorityPin_FailsOverToCategoryActiveOn429AndPreservesPin(t 
 	}
 	if !strings.Contains(rec1.Body.String(), "paid-token") {
 		t.Errorf("expected failover to paid-token, got: %s", rec1.Body.String())
+	}
+	if got := trialAttempts.Load(); got != 1 {
+		t.Errorf("expected pinned acc-trial to be attempted once before 429 failover, got %d", got)
 	}
 
 	// CategoryGemini must remain pinned to acc-paid.
@@ -461,5 +469,8 @@ func TestProxy_ModelPriorityPin_FailsOverToCategoryActiveOn429AndPreservesPin(t 
 	}
 	if !strings.Contains(rec2.Body.String(), "paid-token") {
 		t.Errorf("expected second request to route to paid-token, got: %s", rec2.Body.String())
+	}
+	if got := trialAttempts.Load(); got != 1 {
+		t.Errorf("expected acc-trial to be bypassed during cooldown, got %d total attempts", got)
 	}
 }

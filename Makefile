@@ -3,7 +3,12 @@ MODULE := github.com/Muriel-Gasparini/antigravity-account-switcher
 CMD_PKG := ./cmd/antigravity-account-switcher
 BINARY := bin/antigravity-account-switcher
 
+GOLANGCI_LINT_BIN := $(shell command -v golangci-lint 2>/dev/null || ([ -x "$(HOME)/go/bin/golangci-lint" ] && echo "$(HOME)/go/bin/golangci-lint"))
+ifneq ($(GOLANGCI_LINT_BIN),)
+GOLANGCI_LINT ?= $(GOLANGCI_LINT_BIN) run ./...
+else
 GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.6 run ./...
+endif
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "v1.1.0")
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
