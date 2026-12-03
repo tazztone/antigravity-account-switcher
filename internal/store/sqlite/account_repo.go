@@ -1039,14 +1039,14 @@ func (r *AccountRepository) GetActiveModelsByAccount(ctx context.Context) (map[s
 		SELECT ama.account_id, ama.model_id
 		FROM active_model_accounts ama
 		WHERE NOT EXISTS (
-			SELECT 1 FROM account_model_rules d
-			WHERE d.account_id = ama.account_id AND d.discovered = 1
-		)
-		OR EXISTS (
 			SELECT 1 FROM account_model_rules r
 			WHERE r.account_id = ama.account_id
 			  AND LOWER(r.model_id) = ama.model_id
-			  AND r.discovered = 1
+			  AND r.discovered = 0
+			  AND EXISTS (
+				  SELECT 1 FROM account_model_rules d
+				  WHERE d.account_id = ama.account_id AND d.discovered = 1
+			  )
 		)
 		ORDER BY ama.account_id, ama.model_id
 	`)

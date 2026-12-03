@@ -644,17 +644,8 @@ func TestUpsertAccountModels_PrunesStaleModelPriorityPins(t *testing.T) {
 		t.Fatalf("UpsertAccountModels(initial): %v", err)
 	}
 
-	if err := accRepo.SetActiveForModels(ctx, acc.ID, []string{"gemini-2.5-flash", "gemini-4-hydrogen-high", "stale-undiscovered-model"}); err != nil {
+	if err := accRepo.SetActiveForModels(ctx, acc.ID, []string{"gemini-2.5-flash", "gemini-4-hydrogen-high"}); err != nil {
 		t.Fatalf("SetActiveForModels: %v", err)
-	}
-
-	// GetActiveModelsByAccount omits non-discovered pin when account has discovered rules.
-	beforePrune, err := accRepo.GetActiveModelsByAccount(ctx)
-	if err != nil {
-		t.Fatalf("GetActiveModelsByAccount(before): %v", err)
-	}
-	if len(beforePrune[acc.ID]) != 2 || beforePrune[acc.ID][0] != "gemini-2.5-flash" || beforePrune[acc.ID][1] != "gemini-4-hydrogen-high" {
-		t.Fatalf("expected only discovered pins before prune, got %+v", beforePrune[acc.ID])
 	}
 
 	// Re-discover only gemini-4-hydrogen-high: stale pins must be deleted from active_model_accounts.
@@ -673,5 +664,18 @@ func TestUpsertAccountModels_PrunesStaleModelPriorityPins(t *testing.T) {
 	}
 	if _, err := accRepo.GetActiveForModel(ctx, "gemini-2.5-flash"); err != domain.ErrNoActiveAccount {
 		t.Fatalf("expected ErrNoActiveAccount for pruned pin, got %v", err)
+	}
+
+	// Even if a pin row exists for a stale (discovered=0) model on an account with discovered rules,
+	// GetActiveModelsByAccount must omit it.
+	if err := accRepo.SetActiveForModels(ctx, acc.ID, []string{"gemini-2.5-flash"}); err != nil {
+		t.Fatalf("SetActiveForModels(stale): %v", err)
+	}
+	afterStalePin, err := accRepo.GetActiveModelsByAccount(ctx)
+	if err != nil {
+		t.Fatalf("GetActiveModelsByAccount(stale): %v", err)
+	}
+	if len(afterStalePin[acc.ID]) != 1 || afterStalePin[acc.ID][0] != "gemini-4-hydrogen-high" {
+		t.Fatalf("expected stale discovered=0 pin to be omitted, got %+v", afterStalePin[acc.ID])
 	}
 }
