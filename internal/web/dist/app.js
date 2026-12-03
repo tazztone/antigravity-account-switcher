@@ -207,10 +207,12 @@
 
   function formatRefreshDuration(totalSeconds) {
     if (totalSeconds <= 0) return 'Quota available';
-    const h = Math.floor(totalSeconds / 3600);
+    const d = Math.floor(totalSeconds / 86400);
+    const h = Math.floor((totalSeconds % 86400) / 3600);
     const m = Math.floor((totalSeconds % 3600) / 60);
     const s = totalSeconds % 60;
 
+    if (d > 0) return `${d}d ${h}h ${m}m`;
     if (h > 0) return `${h}h ${m}m`;
     if (m > 0) return `${m}m ${s}s`;
     return `${s}s`;
@@ -384,6 +386,10 @@
     }
   }
 
+  function normalizeModelId(id) {
+    return String(id || '').trim().toLowerCase().replace(/^models\//, '');
+  }
+
   function parseModelTierInfo(r) {
     if (!r) return { baseName: '', tier: '' };
     const rawMid = (r.model_id || '').trim();
@@ -423,12 +429,10 @@
       else if (innerSlug.includes('medium') || innerSlug.endsWith('-med')) tier = 'Med';
       else if (innerSlug.includes('low')) tier = 'Low';
       else if (innerSlug.includes('minimal') || innerSlug.endsWith('-min')) tier = 'Min';
-      else if (innerSlug.includes('2.5')) tier = '2.5';
-      else if (innerSlug.includes('3.5')) tier = '3.5';
-      else if (innerSlug.includes('3.8')) tier = '3.8';
       else if (innerSlug.includes('thinking') || innerSlug.includes('think')) tier = 'Think';
       else if (innerSlug.includes('preview')) tier = 'Preview';
       else if (innerSlug.includes('tiered')) tier = 'Tiered';
+      else if (innerSlug.includes('image')) tier = 'Image';
       else tier = 'Std';
       baseName = baseName.replace(/\s*\([a-z0-9_.-]+\)$/i, '').trim();
     }
@@ -896,7 +900,7 @@
     const geminiRouting = getCategoryRouting('gemini', 'Gemini', isGeminiExhausted);
 
     function buildModelGroupRows(ruleList, groupKey) {
-      if (!ruleList || ruleList.length === 0) return { count: 0, html: '' };
+      if (!ruleList || ruleList.length === 0) return { count: 0, pinnedCount: 0, html: '' };
       const tierWeights = {
         'minimal': 0, 'min': 0,
         'low': 1,
@@ -907,8 +911,7 @@
         'xhigh': 6,
         'xhigh tiered': 7,
         'thinking': 8, 'think': 8,
-        '2.5': 9, '3.5': 10, '3.8': 11,
-        'preview': 12, 'tiered': 13, 'image': 14
+        'preview': 9, 'tiered': 10, 'image': 11
       };
       const getTierWeight = (t) => {
         const key = (t || '').toLowerCase();
@@ -923,8 +926,11 @@
         const item = baseModelMap.get(baseName);
         item.rules.push(r);
         if (tier) {
-          if (!item.tiers.some(t => t.tier.toLowerCase() === tier.toLowerCase())) {
-            item.tiers.push({ tier, rule: r });
+          const existingTier = item.tiers.find(t => t.tier.toLowerCase() === tier.toLowerCase());
+          if (!existingTier) {
+            item.tiers.push({ tier, rules: [r] });
+          } else {
+            existingTier.rules.push(r);
           }
         }
       });
@@ -936,6 +942,8 @@
       const catMap = { claude: 'claude_gpt', gemini: 'gemini' };
       const catKey = catMap[groupKey] || groupKey;
       const isPinned = activeCats.includes(catKey);
+      const activeModelSet = new Set((Array.isArray(acc.active_models) ? acc.active_models : []).map(normalizeModelId));
+      let pinnedCount = 0;
 
       const rowsHtml = Array.from(baseModelMap.values()).map(item => {
         const modelIds = item.rules.map(r => r.model_id).join(',');
@@ -945,12 +953,15 @@
         if (visibleTiers.length > 0) {
           badgesHtml = `
             <div class="model-tier-badges">
-              ${visibleTiers.map(({ tier, rule }) => `
+              ${visibleTiers.map(({ tier, rules: tierRules }) => {
+                const tooltipLines = Array.from(new Set((tierRules || []).map(tr => tr.display_name || tr.model_id).filter(Boolean)));
+                return `
                 <span class="model-tier-badge"
-                      title="${escapeHtml(rule.display_name || rule.model_id)}">
+                      title="${escapeHtml(tooltipLines.join('\n'))}">
                   ${escapeHtml(formatTierLabel(tier))}
                 </span>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           `;
         }
@@ -1013,10 +1024,16 @@
           `;
         }
 
-        const activeModels = Array.isArray(acc.active_models) ? acc.active_models : [];
-        const isPinnedHere = item.rules.some(r => activeModels.includes(r.model_id));
+        const isPinnedHere = item.rules.some(r => activeModelSet.has(normalizeModelId(r.model_id)));
+        if (isPinnedHere) {
+          pinnedCount++;
+        }
         const pinnedOtherAcc = !isPinnedHere
-          ? (rawAccountsData || []).find(other => other.id !== acc.id && Array.isArray(other.active_models) && item.rules.some(r => other.active_models.includes(r.model_id)))
+          ? (rawAccountsData || []).find(other => {
+              if (other.id === acc.id || !Array.isArray(other.active_models) || other.active_models.length === 0) return false;
+              const otherSet = new Set(other.active_models.map(normalizeModelId));
+              return item.rules.some(r => otherSet.has(normalizeModelId(r.model_id)));
+            })
           : null;
 
         let pinBtnClass = 'model-pin-btn';
@@ -1058,17 +1075,20 @@
         `;
       }).join('');
 
-      return { count: baseModelMap.size, html: rowsHtml };
+      return { count: baseModelMap.size, pinnedCount, html: rowsHtml };
     }
 
     function renderBucketModels(groupKey, rulesForGroup) {
       const std = buildModelGroupRows(rulesForGroup, groupKey);
 
       if (std.count === 0) {
-        return '';
+        return { count: 0, pinnedCount: 0, html: '' };
       }
 
-      return `
+      return {
+        count: std.count,
+        pinnedCount: std.pinnedCount,
+        html: `
         <div class="bucket-models-section" data-group="${groupKey}">
           <div class="bucket-models-header">
             <span class="bucket-models-title">Models (${std.count})</span>
@@ -1077,11 +1097,12 @@
             ${std.html}
           </div>
         </div>
-      `;
+      `
+      };
     }
 
-    const claudeModelsHtml = renderBucketModels('claude', groupedRules.claude);
-    const geminiModelsHtml = renderBucketModels('gemini', groupedRules.gemini);
+    const claudeModels = renderBucketModels('claude', groupedRules.claude);
+    const geminiModels = renderBucketModels('gemini', groupedRules.gemini);
 
     // Build Model Groups with Bucket-Level Borders
     let extraHtml = '';
@@ -1105,7 +1126,7 @@
         </div>
         ${renderQuotaRow('5-Hour Sliding Limit', claude5h)}
         ${renderQuotaRow('Weekly Sliding Limit', claudeWeekly)}
-        ${claudeModelsHtml}
+        ${claudeModels.html}
       </div>
 
       <div class="quota-slot-tail">
@@ -1117,7 +1138,7 @@
           </div>
           ${renderQuotaRow('5-Hour Sliding Limit', gemini5h)}
           ${renderQuotaRow('Weekly Sliding Limit', geminiWeekly)}
-          ${geminiModelsHtml}
+          ${geminiModels.html}
         </div>
 
         ${extraHtml}
@@ -1130,11 +1151,22 @@
     const activeEntitledCount = activeCats.filter(c => entitledCats.includes(c)).length;
     const allEntitledActive = entitledCats.length > 0 && activeEntitledCount === entitledCats.length;
 
-    const isAllExhausted = enabledEntitledCats.length > 0 && enabledEntitledCats.every(c => {
+    const hasClaudeBuckets = Boolean(claude5h || claudeWeekly);
+    const hasGeminiBuckets = Boolean(gemini5h || geminiWeekly);
+    const trackedEnabledCats = enabledEntitledCats.filter(c => {
+      if (c === 'claude_gpt') return hasClaudeBuckets;
+      if (c === 'gemini') return hasGeminiBuckets;
+      return false;
+    });
+    const isAllExhausted = trackedEnabledCats.length > 0 && trackedEnabledCats.every(c => {
       if (c === 'claude_gpt') return isClaudeExhausted;
       if (c === 'gemini') return isGeminiExhausted;
       return false;
     });
+
+    const visiblePinnedGroups = claudeModels.pinnedCount + geminiModels.pinnedCount;
+    const fallbackPinnedCount = (rules.length === 0 && Array.isArray(acc.active_models)) ? acc.active_models.length : 0;
+    const pinnedGroupCount = visiblePinnedGroups > 0 ? visiblePinnedGroups : fallbackPinnedCount;
 
     // Status badge formatting
     let statusBadgeClass = 'badge-neutral';
@@ -1148,8 +1180,7 @@
     } else if (activeEntitledCount > 0) {
       statusBadgeClass = 'badge-success';
       statusText = `ROUTING (${activeEntitledCount}/${entitledCats.length})`;
-    } else if (Array.isArray(acc.active_models) && acc.active_models.length > 0) {
-      const pinnedGroupCount = acc.active_models.length;
+    } else if (pinnedGroupCount > 0) {
       statusBadgeClass = 'badge-success';
       statusText = `ROUTING (${pinnedGroupCount} MODEL${pinnedGroupCount > 1 ? 'S' : ''})`;
     } else if (isAllExhausted || (buckets.length === 0 && acc.status === 'exhausted')) {
@@ -1332,31 +1363,6 @@
         handleToggleModelPriority(acc.id, pinBtn.dataset.modelIds, nextActive, pinBtn.dataset.baseName);
       });
     });
-
-async function handleToggleModelPriority(accountID, modelIDsCsv, nextActive, baseName) {
-  const modelIDs = String(modelIDsCsv || '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!modelIDs.length) return;
-  try {
-    const res = await fetch(`/api/accounts/${encodeURIComponent(accountID)}/models/select`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model_ids: modelIDs, active: Boolean(nextActive) })
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || `HTTP ${res.status}`);
-    }
-    showToast(
-      nextActive
-        ? `Prioritized ${baseName || modelIDs[0]} on this account`
-        : `Unpinned ${baseName || modelIDs[0]} (following bucket)`,
-      'success'
-    );
-    await fetchAccounts();
-  } catch (err) {
-    showToast(`Failed to update model priority: ${err.message}`, 'error');
-  }
-}
 
     // Bind fallback popovers across model rows
     card.querySelectorAll('.model-fallback-btn').forEach(fallbackBtn => {
@@ -2218,6 +2224,32 @@ async function handleToggleModelPriority(accountID, modelIDsCsv, nextActive, bas
     }
     if (shouldRefetch) {
       await fetchAccounts();
+    }
+  }
+
+  async function handleToggleModelPriority(accountID, modelIDsCsv, nextActive, baseName) {
+    const modelIDs = String(modelIDsCsv || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (!modelIDs.length) return;
+    try {
+      const res = await fetch(`/api/accounts/${encodeURIComponent(accountID)}/models/select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_ids: modelIDs, active: Boolean(nextActive) })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        const errMsg = (typeof errData.error === 'string' ? errData.error : errData.error?.message) || `HTTP ${res.status}`;
+        throw new Error(errMsg);
+      }
+      showToast(
+        nextActive
+          ? `Prioritized ${baseName || modelIDs[0]} on this account`
+          : `Unpinned ${baseName || modelIDs[0]} (following bucket)`,
+        'success'
+      );
+      await fetchAccounts();
+    } catch (err) {
+      showToast(`Failed to update model priority: ${err.message}`, 'error');
     }
   }
 
@@ -3723,6 +3755,7 @@ async function handleToggleModelPriority(accountID, modelIDsCsv, nextActive, bas
       getModelRuleCategory,
       computeExclusiveModelMap,
       createAccountCard,
+      formatRefreshDuration,
       formatUSD,
       formatMultiplier,
       formatPlanBadge,

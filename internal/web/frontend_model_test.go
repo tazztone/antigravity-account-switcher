@@ -95,6 +95,8 @@ const tierCases = [
   [{ model_id: 'gemini-3.8-flash-tiered', display_name: 'gemini-3.8-flash-tiered' }, 'Gemini 3.8 Flash', 'Tiered'],
   [{ model_id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6 (Thinking)' }, 'Claude Sonnet 4.6', 'Think'],
   [{ model_id: 'orchestrator-v1', display_name: 'Orchestrator (orchestrator-v1)' }, 'Orchestrator', 'Std'],
+  [{ model_id: 'gemini-2.5-flash', display_name: 'Gemini 3.5 Flash Lite (gemini-2.5-flash)' }, 'Gemini 3.5 Flash Lite', 'Std'],
+  [{ model_id: 'gemini-2.5-flash-thinking', display_name: 'Gemini 3.5 Flash Lite (gemini-2.5-flash-thinking)' }, 'Gemini 3.5 Flash Lite', 'Think'],
 ];
 
 for (const [rule, wantBase, wantTier] of tierCases) {
@@ -219,6 +221,65 @@ assert.ok(freeCard.innerHTML.includes('● Priority'), 'expected active Priority
 assert.ok(freeCard.innerHTML.includes('ROUTING (1 MODEL)'), 'expected ROUTING (1 MODEL) header badge when only model pin is active');
 assert.ok(paidCard.innerHTML.includes('AI Pro · $20/mo'), 'expected account plan badge in card header');
 
+// 3b. Flash Lite disambiguation, grouped ROUTING count, case-insensitive pins, Gemini-only EXHAUSTED, and refresh days
+assert.strictEqual(hooks.formatRefreshDuration(123 * 3600 + 9 * 60), '5d 3h 9m');
+assert.strictEqual(hooks.formatRefreshDuration(2 * 3600 + 15 * 60), '2h 15m');
+
+const groupedPinAcc = {
+  id: 'acc-grouped-9999',
+  email: 'grouped@example.com',
+  status: 'active',
+  is_active: false,
+  active_categories: [],
+  active_models: [
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-thinking',
+    'gemini-4-hydrogen-low',
+    'gemini-4-hydrogen-med',
+    'gemini-4-hydrogen-high',
+    'gemini-4-hydrogen-sonar',
+    'stale-pruned-model-1',
+    'stale-pruned-model-2',
+    'stale-pruned-model-3',
+  ],
+  disabled_categories: [],
+  buckets: [
+    { bucket_id: 'gemini-5h', display_name: 'Gemini Models (5h)', window: '5h', remaining_fraction: 1.0 },
+    { bucket_id: 'gemini-weekly', display_name: 'Gemini Models (weekly)', window: 'weekly', remaining_fraction: 0.58, reset_time: new Date(Date.now() + (123 * 3600 + 9 * 60) * 1000).toISOString() },
+  ],
+  model_rules: [
+    { model_id: 'models/Gemini-2.5-Flash', display_name: 'Gemini 3.5 Flash Lite (gemini-2.5-flash)', category: 'gemini', enabled: true, discovered: true },
+    { model_id: 'gemini-2.5-flash-thinking', display_name: 'Gemini 3.5 Flash Lite (Thinking)', category: 'gemini', enabled: true, discovered: true },
+    { model_id: 'gemini-4-hydrogen-low', display_name: 'Gemini 4 Hydrogen (Low)', category: 'gemini', enabled: true, discovered: true },
+    { model_id: 'gemini-4-hydrogen-med', display_name: 'Gemini 4 Hydrogen (Med)', category: 'gemini', enabled: true, discovered: true },
+    { model_id: 'gemini-4-hydrogen-high', display_name: 'Gemini 4 Hydrogen (High)', category: 'gemini', enabled: true, discovered: true },
+    { model_id: 'gemini-4-hydrogen-sonar', display_name: 'Gemini 4 Hydrogen Sonar', category: 'gemini', enabled: true, discovered: true },
+  ],
+};
+const groupedCard = hooks.createAccountCard(groupedPinAcc, exclusiveMap);
+assert.ok(groupedCard.innerHTML.includes('Models (3)'), 'expected Models (3) on groupedPinAcc');
+assert.ok(groupedCard.innerHTML.includes('ROUTING (3 MODELS)'), 'expected ROUTING (3 MODELS) counting grouped rows, not raw/stale IDs');
+assert.ok(groupedCard.innerHTML.includes('5d 3h'), 'expected weekly refresh duration formatted with days');
+const flashLiteSection = groupedCard.innerHTML.split('Gemini 4 Hydrogen')[0];
+const flashLiteBadges = [...flashLiteSection.matchAll(/class="model-tier-badge"[^>]*>\s*([^<\n]+?)\s*<\/span>/g)].map(m => m[1].trim());
+assert.deepStrictEqual(flashLiteBadges, ['Std', 'Think'], 'expected Std and Think badges without bogus 2.5 tier');
+
+const geminiOnlyExhaustedAcc = {
+  id: 'acc-gem-exh',
+  email: 'gemexh@example.com',
+  status: 'active',
+  is_active: false,
+  active_categories: [],
+  active_models: [],
+  disabled_categories: [],
+  buckets: [
+    { bucket_id: 'gemini-5h', display_name: 'Gemini Models (5h)', window: '5h', remaining_fraction: 0.0, reset_time: new Date(Date.now() + 3600 * 1000).toISOString() },
+  ],
+  model_rules: [],
+};
+const gemExhCard = hooks.createAccountCard(geminiOnlyExhaustedAcc, exclusiveMap);
+assert.ok(gemExhCard.innerHTML.includes('EXHAUSTED'), 'expected EXHAUSTED badge when only tracked category bucket is depleted');
+
 // 4. Plan Value formatting helpers
 assert.strictEqual(hooks.formatUSD(12.345), '$12.35');
 assert.strictEqual(hooks.formatUSD(0.0042), '$0.0042');
@@ -288,5 +349,32 @@ assert.ok(accHTML.includes('(4.0x)'), 'expected realized multiplier in per-accou
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("node frontend test failed: %v\noutput:\n%s", err, strings.TrimSpace(string(out)))
+	}
+}
+
+func TestFrontendStyleCSS_TokensAndTierBadgeWrapping(t *testing.T) {
+	cssBytes, err := embeddedDistFS.ReadFile("dist/style.css")
+	if err != nil {
+		t.Fatalf("failed to read embedded dist/style.css: %v", err)
+	}
+	css := string(cssBytes)
+
+	for _, token := range []string{"--text-tertiary:", "--bg-hover:", "--color-primary:"} {
+		if !strings.Contains(css, token) {
+			t.Errorf("expected CSS custom property %q to be defined in dist/style.css", token)
+		}
+	}
+
+	idx := strings.Index(css, ".model-tier-badges {")
+	if idx < 0 {
+		t.Fatal("expected .model-tier-badges rule in dist/style.css")
+	}
+	end := strings.Index(css[idx:], "}")
+	if end < 0 {
+		t.Fatal("unterminated .model-tier-badges rule in dist/style.css")
+	}
+	block := css[idx : idx+end]
+	if !strings.Contains(block, "flex-wrap: wrap") {
+		t.Errorf("expected .model-tier-badges to allow wrapping (flex-wrap: wrap), got:\n%s", block)
 	}
 }

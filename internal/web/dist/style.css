@@ -16,6 +16,7 @@
   --bg-input: #0a0f1c;
   --bg-subtle: rgba(255, 255, 255, 0.04);
   --bg-subtle-hover: rgba(255, 255, 255, 0.08);
+  --bg-hover: var(--bg-subtle-hover);
 
   /* Borders & Technical Dividers */
   --border-subtle: rgba(255, 255, 255, 0.07);
@@ -27,11 +28,13 @@
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
   --text-muted: #64748b;
+  --text-tertiary: var(--text-muted);
   --text-faint: #475569;
 
   /* Brand / Aerospace Sky Accent */
   --accent: #0284c7;
   --accent-light: #38bdf8;
+  --color-primary: var(--accent-light);
   --accent-subtle: rgba(56, 189, 248, 0.08);
   --accent-border: rgba(56, 189, 248, 0.25);
 
@@ -2525,9 +2528,12 @@ body.privacy-mode .blurred-email {
 
 .model-tier-badges {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 0.2rem;
   align-items: center;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .model-tier-badge {
@@ -2540,6 +2546,7 @@ body.privacy-mode .blurred-email {
   color: #93c5fd;
   border: 1px solid rgba(59, 130, 246, 0.3);
   line-height: 1.2;
+  white-space: nowrap;
 }
 
 .model-pool-route-badge {
