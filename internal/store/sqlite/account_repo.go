@@ -656,6 +656,37 @@ func (r *AccountRepository) UpsertAccountModels(ctx context.Context, accountID s
 		if _, err := tx.ExecContext(ctx, pruneQuery, args...); err != nil {
 			return fmt.Errorf("failed to reset stale discovered model rules: %w", err)
 		}
+
+		seenNorm := make(map[string]struct{}, len(freshIDs))
+		freshNormIDs := make([]string, 0, len(freshIDs))
+		for _, id := range freshIDs {
+			nid := normalizeRepoModelID(id)
+			if nid == "" {
+				continue
+			}
+			if _, ok := seenNorm[nid]; ok {
+				continue
+			}
+			seenNorm[nid] = struct{}{}
+			freshNormIDs = append(freshNormIDs, nid)
+		}
+		if len(freshNormIDs) > 0 {
+			normPlaceholders := make([]string, len(freshNormIDs))
+			pinArgs := make([]any, 0, len(freshNormIDs)+1)
+			pinArgs = append(pinArgs, accountID)
+			for i, nid := range freshNormIDs {
+				normPlaceholders[i] = "?"
+				pinArgs = append(pinArgs, nid)
+			}
+			prunePinsQuery := `
+				DELETE FROM active_model_accounts
+				WHERE account_id = ?
+				  AND model_id NOT IN (` + strings.Join(normPlaceholders, ",") + `)
+			`
+			if _, err := tx.ExecContext(ctx, prunePinsQuery, pinArgs...); err != nil {
+				return fmt.Errorf("failed to prune stale model priority pins: %w", err)
+			}
+		}
 	}
 
 	return tx.Commit()
@@ -1004,7 +1035,21 @@ func (r *AccountRepository) ClearActiveForModels(ctx context.Context, accountID 
 
 // GetActiveModelsByAccount returns a map of account ID to sorted pinned model IDs.
 func (r *AccountRepository) GetActiveModelsByAccount(ctx context.Context) (map[string][]string, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT account_id, model_id FROM active_model_accounts ORDER BY account_id, model_id`)
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT ama.account_id, ama.model_id
+		FROM active_model_accounts ama
+		WHERE NOT EXISTS (
+			SELECT 1 FROM account_model_rules d
+			WHERE d.account_id = ama.account_id AND d.discovered = 1
+		)
+		OR EXISTS (
+			SELECT 1 FROM account_model_rules r
+			WHERE r.account_id = ama.account_id
+			  AND LOWER(r.model_id) = ama.model_id
+			  AND r.discovered = 1
+		)
+		ORDER BY ama.account_id, ama.model_id
+	`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query active_model_accounts: %w", err)
 	}

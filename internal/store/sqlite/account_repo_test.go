@@ -627,3 +627,51 @@ func TestAccountRepository_ModelPriorityPins(t *testing.T) {
 		t.Fatalf("expected cascade delete of pins, got %+v", byAccFinal)
 	}
 }
+
+func TestUpsertAccountModels_PrunesStaleModelPriorityPins(t *testing.T) {
+	_, accRepo, _, _, _ := setupTestStore(t)
+	ctx := context.Background()
+
+	acc := &domain.Account{ID: "acc-prune-pins", Email: "prune@example.com", RefreshToken: "rt-p", Status: domain.AccountStatusActive}
+	if err := accRepo.Create(ctx, acc); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if err := accRepo.UpsertAccountModels(ctx, acc.ID, []*domain.ModelInfo{
+		{ID: "gemini-2.5-flash", DisplayName: "Gemini 2.5 Flash", Category: "gemini"},
+		{ID: "gemini-4-hydrogen-high", DisplayName: "Gemini 4 Hydrogen (High)", Category: "gemini"},
+	}); err != nil {
+		t.Fatalf("UpsertAccountModels(initial): %v", err)
+	}
+
+	if err := accRepo.SetActiveForModels(ctx, acc.ID, []string{"gemini-2.5-flash", "gemini-4-hydrogen-high", "stale-undiscovered-model"}); err != nil {
+		t.Fatalf("SetActiveForModels: %v", err)
+	}
+
+	// GetActiveModelsByAccount omits non-discovered pin when account has discovered rules.
+	beforePrune, err := accRepo.GetActiveModelsByAccount(ctx)
+	if err != nil {
+		t.Fatalf("GetActiveModelsByAccount(before): %v", err)
+	}
+	if len(beforePrune[acc.ID]) != 2 || beforePrune[acc.ID][0] != "gemini-2.5-flash" || beforePrune[acc.ID][1] != "gemini-4-hydrogen-high" {
+		t.Fatalf("expected only discovered pins before prune, got %+v", beforePrune[acc.ID])
+	}
+
+	// Re-discover only gemini-4-hydrogen-high: stale pins must be deleted from active_model_accounts.
+	if err := accRepo.UpsertAccountModels(ctx, acc.ID, []*domain.ModelInfo{
+		{ID: "gemini-4-hydrogen-high", DisplayName: "Gemini 4 Hydrogen (High)", Category: "gemini"},
+	}); err != nil {
+		t.Fatalf("UpsertAccountModels(prune): %v", err)
+	}
+
+	afterPrune, err := accRepo.GetActiveModelsByAccount(ctx)
+	if err != nil {
+		t.Fatalf("GetActiveModelsByAccount(after): %v", err)
+	}
+	if len(afterPrune[acc.ID]) != 1 || afterPrune[acc.ID][0] != "gemini-4-hydrogen-high" {
+		t.Fatalf("expected only surviving pin after prune, got %+v", afterPrune[acc.ID])
+	}
+	if _, err := accRepo.GetActiveForModel(ctx, "gemini-2.5-flash"); err != domain.ErrNoActiveAccount {
+		t.Fatalf("expected ErrNoActiveAccount for pruned pin, got %v", err)
+	}
+}
