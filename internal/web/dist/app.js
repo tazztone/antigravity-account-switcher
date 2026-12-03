@@ -2482,6 +2482,176 @@
     '#38bdf8', '#818cf8', '#c084fc', '#f472b6', '#34d399', '#fbbf24', '#fb923c'
   ];
 
+  const pendingVerifications = new Map();
+  const dismissedVerificationTimestamps = new Map();
+  const lastVerificationToastAt = new Map();
+
+  function isSafeHttpsUrl(raw) {
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' && Boolean(parsed.host);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function extractVerificationInfo(event) {
+    if (!event || event.type !== 'error' || !event.details || !event.details.validation_required) {
+      return null;
+    }
+    const d = event.details;
+    const acc = resolveAccount(event.account_id);
+    const email = (d.account_email && String(d.account_email).trim()) || (acc && acc.email) || '';
+    const validationUrl = isSafeHttpsUrl(d.validation_url) ? String(d.validation_url).trim() : '';
+    const appealUrl = isSafeHttpsUrl(d.appeal_url) ? String(d.appeal_url).trim() : '';
+    return {
+      accountId: event.account_id || '',
+      email,
+      model: extractEventModel(event),
+      reason: d.reason ? String(d.reason) : 'VALIDATION_REQUIRED',
+      errorMessage: d.error_message ? String(d.error_message) : (event.message || 'Account verification required.'),
+      errorId: d.error_id ? String(d.error_id) : '',
+      validationUrl,
+      validationUrlText: d.validation_url_text ? String(d.validation_url_text) : 'Verify Account',
+      appealUrl,
+      timestamp: event.timestamp || '',
+    };
+  }
+
+  function showVerificationToast(info) {
+    if (!toastContainer || !info) return;
+    const toast = document.createElement('div');
+    toast.className = 'toast toast-error';
+    toast.setAttribute('role', 'alert');
+
+    const who = info.email
+      ? (isPrivacyMode ? '[redacted@email.com]' : info.email)
+      : (info.accountId ? info.accountId.slice(0, 8) : 'pooled account');
+    const actionHtml = info.validationUrl
+      ? `<div><a class="toast-action-link" href="${escapeHtml(info.validationUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(info.validationUrlText || 'Verify Account')} ↗</a></div>`
+      : '';
+
+    toast.innerHTML = `
+      <div class="toast-message">
+        <div><strong>Verification Required:</strong> ${escapeHtml(who)}${info.model ? ` (${escapeHtml(info.model)})` : ''}</div>
+        ${actionHtml}
+      </div>
+      <button class="toast-close" aria-label="Dismiss notification">&times;</button>
+    `;
+
+    const closeBtn = toast.querySelector('.toast-close');
+    const dismiss = () => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateY(6px)';
+      setTimeout(() => {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, 150);
+    };
+    if (closeBtn) closeBtn.addEventListener('click', dismiss);
+    toastContainer.appendChild(toast);
+    setTimeout(dismiss, 12000);
+  }
+
+  function renderVerificationBanner() {
+    const banner = document.getElementById('verification-alert-banner');
+    if (!banner) return;
+
+    if (pendingVerifications.size === 0) {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+      return;
+    }
+
+    banner.classList.remove('hidden');
+    const itemsHtml = [];
+    for (const [key, item] of pendingVerifications.entries()) {
+      const accountHtml = item.email
+        ? `<span class="blurred-email">${escapeHtml(item.email)}</span>`
+        : `<span>${escapeHtml(item.accountId ? item.accountId.slice(0, 8) : 'Unknown account')}</span>`;
+      const modelHtml = item.model ? `<span class="model-badge">${escapeHtml(item.model)}</span>` : '';
+      const errorIdHtml = item.errorId ? ` • Error ID: <span class="mono">${escapeHtml(item.errorId)}</span>` : '';
+      const primaryActionHtml = item.validationUrl
+        ? `
+          <a class="btn btn-sm btn-primary" href="${escapeHtml(item.validationUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.validationUrlText || 'Verify Account')} ↗</a>
+          <button type="button" class="btn btn-sm btn-secondary" data-copy-url="${escapeHtml(item.validationUrl)}">Copy URL</button>
+        `
+        : `<a class="btn btn-sm btn-secondary" href="https://myaccount.google.com/age-verification" target="_blank" rel="noopener noreferrer">Google Verification ↗</a>`;
+      const appealHtml = item.appealUrl
+        ? `<a class="btn btn-sm btn-secondary" href="${escapeHtml(item.appealUrl)}" target="_blank" rel="noopener noreferrer">Appeal ↗</a>`
+        : '';
+
+      itemsHtml.push(`
+        <div class="verification-banner-item" data-verify-key="${escapeHtml(key)}">
+          <div class="verification-banner-info">
+            <div class="verification-banner-title">
+              <span>⚠ Verification Required</span>
+              ${accountHtml}
+              ${modelHtml}
+            </div>
+            <div class="verification-banner-meta">${escapeHtml(item.errorMessage)}${errorIdHtml}</div>
+          </div>
+          <div class="verification-banner-actions">
+            ${primaryActionHtml}
+            ${appealHtml}
+            <button type="button" class="verification-banner-dismiss" data-dismiss-key="${escapeHtml(key)}" title="Dismiss alert" aria-label="Dismiss verification alert">&times;</button>
+          </div>
+        </div>
+      `);
+    }
+
+    banner.innerHTML = itemsHtml.join('');
+
+    banner.querySelectorAll('[data-copy-url]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const url = btn.getAttribute('data-copy-url') || '';
+        if (url) copyToClipboard(url, 'Verification URL');
+      });
+    });
+
+    banner.querySelectorAll('[data-dismiss-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-dismiss-key') || '';
+        const item = pendingVerifications.get(key);
+        dismissedVerificationTimestamps.set(key, (item && item.timestamp) || new Date().toISOString());
+        pendingVerifications.delete(key);
+        renderVerificationBanner();
+      });
+    });
+  }
+
+  function handleVerificationStateFromEvent(event, isLive) {
+    if (!event) return;
+    const info = extractVerificationInfo(event);
+    if (info) {
+      const key = info.accountId || info.email || 'unknown';
+      const dismissedTs = dismissedVerificationTimestamps.get(key);
+      if (dismissedTs && info.timestamp && info.timestamp <= dismissedTs) {
+        return;
+      }
+      pendingVerifications.set(key, info);
+      renderVerificationBanner();
+      if (isLive) {
+        const now = Date.now();
+        const prev = lastVerificationToastAt.get(key) || 0;
+        if (now - prev >= 30000) {
+          lastVerificationToastAt.set(key, now);
+          showVerificationToast(info);
+        }
+      }
+      return;
+    }
+
+    if ((event.type === 'tokens_captured' || event.type === 'request_success') && event.account_id) {
+      if (pendingVerifications.has(event.account_id)) {
+        pendingVerifications.delete(event.account_id);
+        renderVerificationBanner();
+      }
+    }
+  }
+
   function getAccountColor(accIdOrEmail) {
     if (!accIdOrEmail) return AVATAR_COLORS[0];
     let hash = 0;
@@ -2765,8 +2935,13 @@
         pillText = 'MODEL FALLBACK';
         break;
       case 'error':
-        pillClass = 'pill-error';
-        pillText = 'ERROR';
+        if (event.details && event.details.validation_required) {
+          pillClass = 'pill-verify';
+          pillText = 'VERIFY REQUIRED';
+        } else {
+          pillClass = 'pill-error';
+          pillText = event.details && event.details.status_code ? `HTTP ${event.details.status_code}` : 'ERROR';
+        }
         break;
     }
 
@@ -2793,7 +2968,12 @@
       `;
     } else {
       let displayMsg = event.message || '';
-      bodyContentHtml = `<span class="log-message">${formatLogMessage(displayMsg)}</span>`;
+      const verifyUrl = event.details && isSafeHttpsUrl(event.details.validation_url) ? String(event.details.validation_url).trim() : '';
+      const verifyText = (event.details && event.details.validation_url_text) ? String(event.details.validation_url_text) : 'Verify Account';
+      const verifyLinkHtml = verifyUrl
+        ? `<a class="log-verify-link" href="${escapeHtml(verifyUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(verifyText)} ↗</a>`
+        : '';
+      bodyContentHtml = `<span class="log-message">${formatLogMessage(displayMsg)}</span>${verifyLinkHtml}`;
     }
 
     entry.innerHTML = `
@@ -2825,7 +3005,7 @@
 
     // Click to toggle expandable drawer
     entry.addEventListener('click', (e) => {
-      if (e.target && e.target.classList.contains('drawer-btn-copy')) return;
+      if (e.target && e.target.closest && e.target.closest('a, .drawer-btn-copy, .drawer-btn-copy-url')) return;
 
       const existingDrawer = entry.querySelector('.log-entry-drawer');
       if (existingDrawer) {
@@ -2877,6 +3057,22 @@
             ${d.conversation_snippet ? `<div class="drawer-metric-item"><span class="drawer-metric-label">Opening Prompt</span><span class="drawer-metric-val blurred-snippet">${escapeHtml(d.conversation_snippet)}</span></div>` : ''}
           </div>
         `;
+      } else if (event.type === 'error' && event.details && (event.details.status_code || event.details.validation_required || event.details.reason)) {
+        const ed = event.details;
+        const safeValUrl = isSafeHttpsUrl(ed.validation_url) ? String(ed.validation_url).trim() : '';
+        const safeAppealUrl = isSafeHttpsUrl(ed.appeal_url) ? String(ed.appeal_url).trim() : '';
+        drawerContent = `
+          <div class="drawer-message">${formatLogMessage(event.message || '')}</div>
+          <div class="drawer-metrics-grid">
+            ${ed.status_code ? `<div class="drawer-metric-item"><span class="drawer-metric-label">HTTP Status</span><span class="drawer-metric-val">${escapeHtml(String(ed.status_code))}</span></div>` : ''}
+            ${ed.reason ? `<div class="drawer-metric-item"><span class="drawer-metric-label">Reason</span><span class="drawer-metric-val">${escapeHtml(String(ed.reason))}</span></div>` : ''}
+            ${ed.account_email ? `<div class="drawer-metric-item"><span class="drawer-metric-label">Account</span><span class="drawer-metric-val blurred-email">${escapeHtml(String(ed.account_email))}</span></div>` : ''}
+            ${ed.requested_model ? `<div class="drawer-metric-item"><span class="drawer-metric-label">Model</span><span class="drawer-metric-val">${escapeHtml(String(ed.requested_model))}</span></div>` : ''}
+            ${ed.error_id ? `<div class="drawer-metric-item"><span class="drawer-metric-label">Error ID</span><span class="drawer-metric-val mono">${escapeHtml(String(ed.error_id))}</span></div>` : ''}
+            ${safeValUrl ? `<div class="drawer-metric-item"><span class="drawer-metric-label">Verification Link</span><span class="drawer-metric-val"><a class="log-verify-link" href="${escapeHtml(safeValUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ed.validation_url_text || 'Verify Account')} ↗</a> <button type="button" class="drawer-btn-copy drawer-btn-copy-url" data-copy-url="${escapeHtml(safeValUrl)}">Copy URL</button></span></div>` : ''}
+            ${safeAppealUrl ? `<div class="drawer-metric-item"><span class="drawer-metric-label">Appeal Link</span><span class="drawer-metric-val"><a class="log-verify-link" href="${escapeHtml(safeAppealUrl)}" target="_blank" rel="noopener noreferrer">Appeal ↗</a></span></div>` : ''}
+          </div>
+        `;
       } else {
         drawerContent = `<div class="drawer-message">${formatLogMessage(event.message || '')}</div>`;
       }
@@ -2894,13 +3090,22 @@
         </div>
       `;
 
-      const copyBtn = drawer.querySelector('.drawer-btn-copy');
+      const copyBtn = drawer.querySelector('.drawer-btn-copy:not(.drawer-btn-copy-url)');
       if (copyBtn) {
         copyBtn.addEventListener('click', (ce) => {
           ce.stopPropagation();
           const raw = JSON.stringify(event, null, 2);
           const jsonStr = isPrivacyMode ? redactEmails(raw) : raw;
           copyToClipboard(jsonStr, 'Event JSON');
+        });
+      }
+
+      const copyUrlBtn = drawer.querySelector('.drawer-btn-copy-url');
+      if (copyUrlBtn) {
+        copyUrlBtn.addEventListener('click', (ce) => {
+          ce.stopPropagation();
+          const url = copyUrlBtn.getAttribute('data-copy-url') || '';
+          if (url) copyToClipboard(url, 'Verification URL');
         });
       }
 
@@ -3013,6 +3218,7 @@
           if (seenEventKeys.has(key)) return;
           seenEventKeys.add(key);
           appendLog(event);
+          handleVerificationStateFromEvent(event, false);
         } catch (err) {
           console.warn('Failed to parse SSE history payload:', err);
         }
@@ -3025,6 +3231,7 @@
           if (seenEventKeys.has(key)) return;
           seenEventKeys.add(key);
           appendLog(event);
+          handleVerificationStateFromEvent(event, true);
 
           if (
             event.type === 'account_switched' ||
@@ -3887,6 +4094,14 @@
       formatPlanBadge,
       formatConfidenceBadge,
       renderPlanValueReport,
+      isSafeHttpsUrl,
+      extractVerificationInfo,
+      handleVerificationStateFromEvent,
+      getPendingVerifications: () => Array.from(pendingVerifications.values()),
+      clearPendingVerifications: () => {
+        pendingVerifications.clear();
+        dismissedVerificationTimestamps.clear();
+      },
       setPrivacyMode: (v) => { isPrivacyMode = Boolean(v); },
       setAccountsData: (accounts) => { rawAccountsData = accounts; },
       setAppConfig: (cfg) => { currentAppConfig = cfg; }

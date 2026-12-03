@@ -59,6 +59,7 @@ const sandbox = {
   Boolean,
   RegExp,
   JSON,
+  URL,
   Promise,
   setTimeout,
   clearTimeout,
@@ -443,5 +444,160 @@ func TestFrontendStyleCSS_TokensAndTierBadgeWrapping(t *testing.T) {
 	}
 	if strings.Contains(css, ".model-rule-fallback {") {
 		t.Errorf("expected dead .model-rule-fallback rule to be removed from dist/style.css")
+	}
+}
+
+func TestFrontendAppJS_VerificationRequiredAlertAndSanitization(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping frontend app.js unit test")
+	}
+
+	appJSBytes, err := embeddedDistFS.ReadFile("dist/app.js")
+	if err != nil {
+		t.Fatalf("failed to read embedded dist/app.js: %v", err)
+	}
+
+	harness := `
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const appCode = fs.readFileSync(process.argv[2], 'utf8');
+const hooks = {};
+const noop = () => {};
+const fakeElement = () => ({
+  classList: {
+    _set: new Set(),
+    add(...cls) { cls.forEach(c => this._set.add(c)); },
+    remove(...cls) { cls.forEach(c => this._set.delete(c)); },
+    contains(c) { return this._set.has(c); },
+    toggle: noop,
+  },
+  setAttribute: noop,
+  addEventListener: noop,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  appendChild: noop,
+  style: {},
+  innerHTML: '',
+});
+
+const fakeElementsById = {};
+const getOrCreateById = (id) => {
+  if (!fakeElementsById[id]) {
+    fakeElementsById[id] = fakeElement();
+  }
+  return fakeElementsById[id];
+};
+
+const sandbox = {
+  console,
+  Math,
+  Date,
+  Map,
+  Set,
+  Array,
+  Object,
+  String,
+  Number,
+  Boolean,
+  RegExp,
+  JSON,
+  URL,
+  Promise,
+  setTimeout: () => 0,
+  clearTimeout: noop,
+  setInterval: () => 0,
+  clearInterval: noop,
+  requestAnimationFrame: noop,
+  localStorage: { getItem: () => 'false', setItem: noop },
+  fetch: async () => ({ ok: false, status: 500, json: async () => ({}) }),
+  window: { addEventListener: noop, location: { origin: 'http://127.0.0.1:8080' } },
+  document: {
+    body: { classList: { add: noop, remove: noop, toggle: noop } },
+    getElementById: (id) => getOrCreateById(id),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: noop,
+    createElement: () => fakeElement(),
+    createElementNS: () => fakeElement(),
+  },
+  __antigravityTestHooks: hooks,
+};
+sandbox.globalThis = sandbox;
+
+vm.runInNewContext(appCode, sandbox, { filename: 'dist/app.js' });
+
+// 1. URL scheme sanitization
+assert.strictEqual(hooks.isSafeHttpsUrl('https://accounts.google.com/signin/continue?sarp=1'), true);
+assert.strictEqual(hooks.isSafeHttpsUrl('javascript:alert(1)'), false);
+assert.strictEqual(hooks.isSafeHttpsUrl('data:text/html,<script>alert(1)</script>'), false);
+assert.strictEqual(hooks.isSafeHttpsUrl('http://accounts.google.com/insecure'), false);
+assert.strictEqual(hooks.isSafeHttpsUrl(''), false);
+assert.strictEqual(hooks.isSafeHttpsUrl(null), false);
+
+// 2. extractVerificationInfo strips unsafe URLs and preserves valid https URLs
+const unsafeEvt = {
+  type: 'error',
+  account_id: 'acc-1',
+  message: 'Verification required',
+  details: {
+    validation_required: true,
+    account_email: 'user1@gmail.com',
+    validation_url: 'javascript:alert(1)',
+    appeal_url: 'http://evil.example/appeal',
+  },
+};
+const unsafeInfo = hooks.extractVerificationInfo(unsafeEvt);
+assert.ok(unsafeInfo);
+assert.strictEqual(unsafeInfo.validationUrl, '');
+assert.strictEqual(unsafeInfo.appealUrl, '');
+
+// 3. handleVerificationStateFromEvent adds, updates in-place, and auto-clears on tokens_captured
+hooks.clearPendingVerifications();
+const verifyEvt = {
+  type: 'error',
+  account_id: 'acc-verify',
+  message: 'Verification required for verify@gmail.com (gemini-4-hydrogen): Verify your account to continue.',
+  timestamp: '2026-12-03T20:00:00Z',
+  details: {
+    validation_required: true,
+    account_email: 'verify@gmail.com',
+    requested_model: 'gemini-4-hydrogen',
+    validation_url: 'https://accounts.google.com/signin/continue?test=1',
+    validation_url_text: 'Verify Account',
+  },
+};
+hooks.handleVerificationStateFromEvent(verifyEvt, false);
+assert.strictEqual(hooks.getPendingVerifications().length, 1);
+assert.strictEqual(hooks.getPendingVerifications()[0].validationUrl, 'https://accounts.google.com/signin/continue?test=1');
+assert.ok(fakeElementsById['verification-alert-banner'].innerHTML.includes('https://accounts.google.com/signin/continue?test=1'));
+assert.ok(!fakeElementsById['verification-alert-banner'].classList.contains('hidden'));
+
+// Repeated event for same account updates in place
+hooks.handleVerificationStateFromEvent({ ...verifyEvt, timestamp: '2026-12-03T20:01:00Z' }, false);
+assert.strictEqual(hooks.getPendingVerifications().length, 1);
+
+// Successful tokens_captured for that account auto-clears the alert
+hooks.handleVerificationStateFromEvent({ type: 'tokens_captured', account_id: 'acc-verify' }, true);
+assert.strictEqual(hooks.getPendingVerifications().length, 0);
+assert.ok(fakeElementsById['verification-alert-banner'].classList.contains('hidden'));
+`
+
+	tmpDir := t.TempDir()
+	appPath := filepath.Join(tmpDir, "app.js")
+	harnessPath := filepath.Join(tmpDir, "harness.js")
+	if err := os.WriteFile(appPath, appJSBytes, 0o600); err != nil {
+		t.Fatalf("write temp app.js: %v", err)
+	}
+	if err := os.WriteFile(harnessPath, []byte(harness), 0o600); err != nil {
+		t.Fatalf("write temp harness.js: %v", err)
+	}
+
+	cmd := exec.Command(nodeBin, harnessPath, appPath)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("frontend verification alert test failed: %v\noutput:\n%s", err, string(out))
 	}
 }
