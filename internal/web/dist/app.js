@@ -433,6 +433,7 @@
       else if (innerSlug.includes('preview')) tier = 'Preview';
       else if (innerSlug.includes('tiered')) tier = 'Tiered';
       else if (innerSlug.includes('image')) tier = 'Image';
+      else if (innerSlug.endsWith('-lite')) tier = 'Lite';
       else tier = 'Std';
       baseName = baseName.replace(/\s*\([a-z0-9_.-]+\)$/i, '').trim();
     }
@@ -497,15 +498,19 @@
 
     enabledAccounts.forEach(acc => {
       const disabledCats = acc.disabled_categories || [];
-      getVisibleAccountModelRules(acc).forEach(r => {
+      const visibleRules = getVisibleAccountModelRules(acc);
+      const hasPickerMeta = visibleRules.some(x => x && x.in_picker === true);
+      visibleRules.forEach(r => {
         if (r.enabled === false) return;
-        const g = getModelRuleCategory(r);
+        const mid = (r.model_id || '').trim();
+        if (isInternalOrPreviewModel(mid) || (hasPickerMeta && r.in_picker !== true)) return;
+        const g = getModelRuleBucket(r);
+        if (!g) return;
         const catMap = { claude: 'claude_gpt', gemini: 'gemini' };
         const catKey = catMap[g] || g;
         if (catKey && disabledCats.includes(catKey)) return;
 
         const { baseName } = parseModelTierInfo(r);
-        const mid = (r.model_id || '').trim();
 
         if (mid) {
           if (!modelProviders.has(mid)) modelProviders.set(mid, new Set());
@@ -794,18 +799,32 @@
       return tier;
     }
 
-    const groupedRules = { claude: [], gemini: [], preview: [] };
+    const primaryRules = { claude: [], gemini: [] };
+    const legacyRules = { claude: [], gemini: [] };
+    const hasPickerMetadata = rules.some(r => r && r.in_picker === true);
     rules.forEach(r => {
-      const g = getModelRuleCategory(r);
-      if (g && groupedRules[g]) {
-        groupedRules[g].push(r);
+      const bucket = getModelRuleBucket(r);
+      if (!bucket || !primaryRules[bucket]) return;
+      const mid = (r.model_id || r.id || '').toLowerCase();
+      const isLegacy = isInternalOrPreviewModel(mid) || (hasPickerMetadata && r.in_picker !== true);
+      if (isLegacy) {
+        legacyRules[bucket].push(r);
+      } else {
+        primaryRules[bucket].push(r);
       }
     });
 
     const isClaudeExhausted = isBucketDepleted(claude5h) || isBucketDepleted(claudeWeekly);
     const isGeminiExhausted = isBucketDepleted(gemini5h) || isBucketDepleted(geminiWeekly);
 
-    function getCategoryRouting(catKey, catLabel, isExhausted) {
+    function getCategoryRouting(catKey, catLabel, isExhausted, isUnentitled) {
+      if (isUnentitled) {
+        return {
+          groupClass: 'bucket-unentitled',
+          pillHtml: `<span class="category-unentitled-pill" title="No ${escapeHtml(catLabel)} models or quota detected on this account">Not Entitled</span>`,
+          isInPool: false
+        };
+      }
       const isPinned = activeCats.includes(catKey);
       const isDisabled = disabledCats.includes(catKey);
       const catMode = (acc.category_modes && acc.category_modes[catKey]) || rawCategoryModes[catKey] || 'pool';
@@ -896,9 +915,6 @@
       return { groupClass, pillHtml, isInPool };
     }
 
-    const claudeRouting = getCategoryRouting('claude_gpt', 'Claude/GPT', isClaudeExhausted);
-    const geminiRouting = getCategoryRouting('gemini', 'Gemini', isGeminiExhausted);
-
     function buildModelGroupRows(ruleList, groupKey) {
       if (!ruleList || ruleList.length === 0) return { count: 0, pinnedCount: 0, html: '' };
       const tierWeights = {
@@ -906,12 +922,13 @@
         'low': 1,
         'medium': 2, 'med': 2,
         'std': 3,
-        'high': 4,
-        'high tiered': 5,
-        'xhigh': 6,
-        'xhigh tiered': 7,
-        'thinking': 8, 'think': 8,
-        'preview': 9, 'tiered': 10, 'image': 11
+        'lite': 4,
+        'high': 5,
+        'high tiered': 6,
+        'xhigh': 7,
+        'xhigh tiered': 8,
+        'thinking': 9, 'think': 9,
+        'preview': 10, 'tiered': 11, 'image': 12
       };
       const getTierWeight = (t) => {
         const key = (t || '').toLowerCase();
@@ -991,11 +1008,13 @@
 
         let fallbackHtml = '';
         const isFallbackActive = Boolean(currentAppConfig.fallback_secondary_enabled);
-        const isPrimary = isFallbackActive && item.rules.some(r => r.model_id === currentAppConfig.model_primary);
-        const isSecondary = isFallbackActive && item.rules.some(r => r.model_id === currentAppConfig.model_secondary);
+        const normPrimary = normalizeModelId(currentAppConfig.model_primary);
+        const normSecondary = normalizeModelId(currentAppConfig.model_secondary);
+        const isPrimary = isFallbackActive && normPrimary !== '' && item.rules.some(r => normalizeModelId(r.model_id) === normPrimary);
+        const isSecondary = isFallbackActive && normSecondary !== '' && item.rules.some(r => normalizeModelId(r.model_id) === normSecondary);
 
         if (isPrimary) {
-          const secModel = rawModelsData.find(m => m.id === currentAppConfig.model_secondary);
+          const secModel = getCandidateModels().find(m => normalizeModelId(m.id) === normSecondary);
           const secName = secModel?.display_name || currentAppConfig.model_secondary;
           fallbackHtml = `
             <button type="button" class="model-fallback-btn is-active"
@@ -1078,31 +1097,57 @@
       return { count: baseModelMap.size, pinnedCount, html: rowsHtml };
     }
 
-    function renderBucketModels(groupKey, rulesForGroup) {
-      const std = buildModelGroupRows(rulesForGroup, groupKey);
+    function renderBucketModels(groupKey, primaryList, legacyList) {
+      const std = buildModelGroupRows(primaryList, groupKey);
+      const leg = buildModelGroupRows(legacyList, groupKey);
 
-      if (std.count === 0) {
-        return { count: 0, pinnedCount: 0, html: '' };
+      if (std.count === 0 && leg.count === 0) {
+        return { count: 0, totalCount: 0, pinnedCount: 0, html: '' };
       }
 
-      return {
-        count: std.count,
-        pinnedCount: std.pinnedCount,
-        html: `
-        <div class="bucket-models-section" data-group="${groupKey}">
+      const primaryHtml = std.count > 0 ? `
           <div class="bucket-models-header">
             <span class="bucket-models-title">Models (${std.count})</span>
           </div>
           <div class="bucket-models-rows">
             ${std.html}
           </div>
+      ` : '';
+
+      const legacyHtml = leg.count > 0 ? `
+          <details class="internal-models-drawer">
+            <summary class="internal-models-summary">Legacy / Background Models (${leg.count})</summary>
+            <div class="internal-models-rows">
+              ${leg.html}
+            </div>
+          </details>
+      ` : '';
+
+      return {
+        count: std.count,
+        totalCount: std.count + leg.count,
+        pinnedCount: std.pinnedCount + leg.pinnedCount,
+        html: `
+        <div class="bucket-models-section" data-group="${groupKey}">
+          ${primaryHtml}
+          ${legacyHtml}
         </div>
       `
       };
     }
 
-    const claudeModels = renderBucketModels('claude', groupedRules.claude);
-    const geminiModels = renderBucketModels('gemini', groupedRules.gemini);
+    const claudeModels = renderBucketModels('claude', primaryRules.claude, legacyRules.claude);
+    const geminiModels = renderBucketModels('gemini', primaryRules.gemini, legacyRules.gemini);
+
+    const allAccountRules = acc.model_rules || [];
+    const hasDiscoveredCatalog = allAccountRules.some(r => r && r.discovered === true);
+    const hasClaudeBuckets = Boolean(claude5h || claudeWeekly);
+    const hasGeminiBuckets = Boolean(gemini5h || geminiWeekly);
+    const isClaudeUnentitled = hasDiscoveredCatalog && !hasClaudeBuckets && claudeModels.totalCount === 0 && !activeCats.includes('claude_gpt');
+    const isGeminiUnentitled = hasDiscoveredCatalog && !hasGeminiBuckets && geminiModels.totalCount === 0 && !activeCats.includes('gemini');
+
+    const claudeRouting = getCategoryRouting('claude_gpt', 'Claude/GPT', isClaudeExhausted, isClaudeUnentitled);
+    const geminiRouting = getCategoryRouting('gemini', 'Gemini', isGeminiExhausted, isGeminiUnentitled);
 
     // Build Model Groups with Bucket-Level Borders
     let extraHtml = '';
@@ -1146,13 +1191,12 @@
     `;
 
     // Total entitled, non-disabled categories for this account
-    const entitledCats = ['claude_gpt', 'gemini'];
+    const rawEntitledCats = ['claude_gpt', 'gemini'].filter(c => !(c === 'claude_gpt' ? isClaudeUnentitled : isGeminiUnentitled));
+    const entitledCats = rawEntitledCats.length > 0 ? rawEntitledCats : ['claude_gpt', 'gemini'];
     const enabledEntitledCats = entitledCats.filter(c => !disabledCats.includes(c));
     const activeEntitledCount = activeCats.filter(c => entitledCats.includes(c)).length;
     const allEntitledActive = entitledCats.length > 0 && activeEntitledCount === entitledCats.length;
 
-    const hasClaudeBuckets = Boolean(claude5h || claudeWeekly);
-    const hasGeminiBuckets = Boolean(gemini5h || geminiWeekly);
     const trackedEnabledCats = enabledEntitledCats.filter(c => {
       if (c === 'claude_gpt') return hasClaudeBuckets;
       if (c === 'gemini') return hasGeminiBuckets;
@@ -1528,6 +1572,19 @@
       return true;
     }
     return false;
+  }
+
+  function getModelRuleBucket(r) {
+    if (!r) return null;
+    const mid = (r.model_id || r.id || '').toLowerCase();
+    const cat = (r.category || '').toLowerCase();
+    if (mid.includes('disabled')) {
+      return null;
+    }
+    if (cat === 'claude_gpt' || /claude|gpt|sonnet|opus|haiku|3p|openai|anthropic/i.test(mid)) {
+      return 'claude';
+    }
+    return 'gemini';
   }
 
   function getModelRuleCategory(r) {

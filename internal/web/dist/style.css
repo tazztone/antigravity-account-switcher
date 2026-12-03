@@ -595,27 +595,6 @@ body {
   gap: 1rem;
 }
 
-@media (min-width: 960px) {
-  .accounts-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .account-card {
-    display: grid;
-    grid-template-rows: subgrid;
-    grid-row: span 4;
-    gap: 0.75rem;
-    z-index: 2;
-  }
-  .quota-matrix {
-    display: contents;
-  }
-  .quota-slot-tail {
-    display: flex;
-    flex-direction: column;
-    gap: 0.625rem;
-  }
-}
-
 .pool-circuit-canvas {
   position: absolute;
   top: 0;
@@ -743,6 +722,27 @@ body {
   gap: 0.625rem;
 }
 
+@media (min-width: 960px) {
+  .accounts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .account-card {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 4;
+    gap: 0.75rem;
+    z-index: 2;
+  }
+  .quota-matrix {
+    display: contents;
+  }
+  .quota-slot-tail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+  }
+}
+
 .quota-group {
   position: relative;
   background: var(--bg-surface);
@@ -801,6 +801,25 @@ body {
   border-left: 3.5px solid transparent;
   background: rgba(239, 68, 68, 0.02);
   opacity: 0.5;
+}
+
+.quota-group.bucket-unentitled {
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.015);
+  opacity: 0.6;
+}
+
+.category-unentitled-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.65rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  user-select: none;
 }
 
 .quota-group-header {
@@ -2584,33 +2603,6 @@ body.privacy-mode .blurred-email {
   border: 1px solid rgba(16, 185, 129, 0.35);
   border-radius: 3px;
   vertical-align: middle;
-}
-
-.model-rule-fallback {
-  max-width: 90px;
-  font-size: 0.65rem;
-  background: #0f172a;
-  color: #94a3b8;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 3px;
-  padding: 0.12rem 0.3rem;
-  flex-shrink: 0;
-  cursor: pointer;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
-  transition: border-color 0.15s ease;
-}
-
-.model-rule-fallback:hover,
-.model-rule-fallback:focus {
-  border-color: rgba(59, 130, 246, 0.5);
-  color: #e2e8f0;
-}
-
-.model-rule-fallback option {
-  background: #0f172a;
-  color: #e2e8f0;
 }
 
 /* Collapsible Internal / Tab-completion endpoints */

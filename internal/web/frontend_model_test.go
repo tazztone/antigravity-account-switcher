@@ -96,6 +96,7 @@ const tierCases = [
   [{ model_id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6 (Thinking)' }, 'Claude Sonnet 4.6', 'Think'],
   [{ model_id: 'orchestrator-v1', display_name: 'Orchestrator (orchestrator-v1)' }, 'Orchestrator', 'Std'],
   [{ model_id: 'gemini-2.5-flash', display_name: 'Gemini 3.5 Flash Lite (gemini-2.5-flash)' }, 'Gemini 3.5 Flash Lite', 'Std'],
+  [{ model_id: 'gemini-2.5-flash-lite', display_name: 'Gemini 3.5 Flash Lite (gemini-2.5-flash-lite)' }, 'Gemini 3.5 Flash Lite', 'Lite'],
   [{ model_id: 'gemini-2.5-flash-thinking', display_name: 'Gemini 3.5 Flash Lite (gemini-2.5-flash-thinking)' }, 'Gemini 3.5 Flash Lite', 'Think'],
 ];
 
@@ -280,6 +281,37 @@ const geminiOnlyExhaustedAcc = {
 const gemExhCard = hooks.createAccountCard(geminiOnlyExhaustedAcc, exclusiveMap);
 assert.ok(gemExhCard.innerHTML.includes('EXHAUSTED'), 'expected EXHAUSTED badge when only tracked category bucket is depleted');
 
+// 3c. in_picker separation into Legacy / Background Models drawer + unentitled empty category UX
+const pickerAwareAcc = {
+  id: 'acc-picker-7777',
+  email: 'picker@example.com',
+  status: 'active',
+  is_active: false,
+  active_categories: ['gemini'],
+  active_models: [],
+  disabled_categories: [],
+  buckets: [
+    { bucket_id: 'gemini-5h', display_name: 'Gemini Models (5h)', window: '5h', remaining_fraction: 1.0 },
+  ],
+  model_rules: [
+    { model_id: 'gemini-4-hydrogen-high', display_name: 'Gemini 4 Hydrogen (High)', category: 'gemini', enabled: true, discovered: true, in_picker: true },
+    { model_id: 'gemini-2.5-flash', display_name: 'Gemini 3.5 Flash Lite (gemini-2.5-flash)', category: 'gemini', enabled: true, discovered: true, in_picker: false },
+    { model_id: 'gemini-2.5-flash-lite', display_name: 'Gemini 3.5 Flash Lite (gemini-2.5-flash-lite)', category: 'gemini', enabled: true, discovered: true, in_picker: false },
+    { model_id: 'gemini-2.5-flash-thinking', display_name: 'Gemini 3.5 Flash Lite (Thinking)', category: 'gemini', enabled: true, discovered: true, in_picker: false },
+  ],
+};
+const pickerCard = hooks.createAccountCard(pickerAwareAcc, exclusiveMap);
+assert.ok(pickerCard.innerHTML.includes('Models (1)'), 'expected main Models (1) to count only in_picker models');
+assert.ok(pickerCard.innerHTML.includes('internal-models-drawer'), 'expected non-picker legacy models in collapsed drawer');
+assert.ok(pickerCard.innerHTML.includes('Legacy / Background Models (1)'), 'expected drawer summary with legacy group count');
+const drawerHtml = pickerCard.innerHTML.split('internal-models-drawer')[1] || '';
+const drawerBadges = [...drawerHtml.matchAll(/class="model-tier-badge"[^>]*>\s*([^<\n]+?)\s*<\/span>/g)].map(m => m[1].trim());
+assert.deepStrictEqual(drawerBadges, ['Std', 'Lite', 'Think'], 'expected Std, Lite, Think badges inside legacy drawer');
+assert.ok(pickerCard.innerHTML.includes('bucket-unentitled'), 'expected unentitled Claude/GPT category on Gemini-only account');
+assert.ok(pickerCard.innerHTML.includes('Not Entitled'), 'expected Not Entitled pill on empty unentitled category');
+assert.ok(pickerCard.innerHTML.includes('data-category-group="claude_gpt" data-in-pool="false"'), 'expected unentitled category excluded from pool');
+assert.ok(pickerCard.innerHTML.includes('ROUTING (1/1)'), 'expected ROUTING (1/1) denominator to exclude unentitled category');
+
 // 4. Plan Value formatting helpers
 assert.strictEqual(hooks.formatUSD(12.345), '$12.35');
 assert.strictEqual(hooks.formatUSD(0.0042), '$0.0042');
@@ -376,5 +408,22 @@ func TestFrontendStyleCSS_TokensAndTierBadgeWrapping(t *testing.T) {
 	block := css[idx : idx+end]
 	if !strings.Contains(block, "flex-wrap: wrap") {
 		t.Errorf("expected .model-tier-badges to allow wrapping (flex-wrap: wrap), got:\n%s", block)
+	}
+
+	// Verify @media (min-width: 960px) subgrid rule appears AFTER base .account-card and .quota-matrix rules
+	cardIdx := strings.Index(css, "\n.account-card {")
+	matrixIdx := strings.Index(css, "\n.quota-matrix {")
+	subgridIdx := strings.Index(css, "grid-template-rows: subgrid;")
+	if cardIdx < 0 || matrixIdx < 0 || subgridIdx < 0 {
+		t.Fatalf("missing expected rules (card=%d, matrix=%d, subgrid=%d)", cardIdx, matrixIdx, subgridIdx)
+	}
+	if subgridIdx < cardIdx || subgridIdx < matrixIdx {
+		t.Errorf("expected subgrid media query (idx=%d) to appear after .account-card (idx=%d) and .quota-matrix (idx=%d)", subgridIdx, cardIdx, matrixIdx)
+	}
+	if !strings.Contains(css, ".quota-group.bucket-unentitled") {
+		t.Errorf("expected .quota-group.bucket-unentitled style in dist/style.css")
+	}
+	if strings.Contains(css, ".model-rule-fallback {") {
+		t.Errorf("expected dead .model-rule-fallback rule to be removed from dist/style.css")
 	}
 }
