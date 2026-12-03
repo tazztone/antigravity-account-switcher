@@ -471,6 +471,15 @@ Yes! On Linux, Antigravity 2.0 uses Electron's `AppImageUpdater`. When Antigravi
 
 **Antigravity Account Switcher fixes this automatically.** When launched via `antigravity-account-switcher launch` (or from the `.desktop` launcher created by `install-desktop`), the supervisor automatically injects the exact `APPIMAGE` binary path into the Antigravity 2.0 process, allowing automatic background and manual in-app updates to work seamlessly out-of-the-box.
 
+#### 6. "Verification Required" error in Antigravity / `agy`
+Google Cloud Code PA occasionally returns HTTP `403 PERMISSION_DENIED` (`VALIDATION_REQUIRED`) with a one-time `validation_url` checkpoint for a specific pooled account. When using per-model priority pins or category routing, the account requiring verification may differ from the account signed into `agy`.
+
+**How the switcher handles it:**
+- Automatically parses `VALIDATION_REQUIRED` payloads (HTTP 403 objects, streaming array errors, and SSE error chunks) without altering the upstream response.
+- Logs a **`VERIFY REQUIRED`** event in the **Live Proxy Event Stream** showing the exact account email, model, and clickable verification link (with full error metadata in the expandable drawer).
+- Displays a top **Verification Required** alert banner in the Web Dashboard with **`Verify Account ↗`** and **`Copy URL`** buttons.
+- Open the link (or paste it via **`Copy URL`**) in a browser profile signed into that specific Google account to complete verification. Once verified and a request succeeds for that account, the alert clears automatically.
+
 ---
 
 ## Plan Value & Competitor Benchmarking

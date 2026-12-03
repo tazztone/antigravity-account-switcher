@@ -471,6 +471,15 @@ Sim! No Linux, o Antigravity 2.0 utiliza o mecanismo `AppImageUpdater` do Electr
 
 **O Antigravity Account Switcher corrige isso de fábrica.** Ao iniciar via `antigravity-account-switcher launch` (ou pelo atalho desktop criado por `install-desktop`), o supervisor injeta automaticamente a variável `APPIMAGE` apontando para o binário correto no processo do Antigravity 2.0, permitindo que a verificação de atualizações e a atualização automática funcionem perfeitamente.
 
+#### 6. Erro "Verification Required" no Antigravity / `agy`
+O Google Cloud Code PA ocasionalmente retorna HTTP `403 PERMISSION_DENIED` (`VALIDATION_REQUIRED`) com uma `validation_url` temporária de verificação para uma conta específica do pool. Ao usar prioridade por modelo ou roteamento por categoria, a conta que precisa de verificação pode ser diferente da conta conectada no `agy`.
+
+**Como o switcher lida com isso:**
+- Faz o parse automático de payloads `VALIDATION_REQUIRED` (objetos HTTP 403, arrays de erro de streaming e chunks de erro SSE) preservando a resposta original intacta.
+- Registra um evento **`VERIFY REQUIRED`** no **Live Proxy Event Stream** com o e-mail exato da conta, o modelo e o link clicável de verificação (com os metadados completos no drawer expansível).
+- Exibe um banner de alerta **Verification Required** no topo do Dashboard Web com os botões **`Verify Account ↗`** e **`Copy URL`**.
+- Abra o link (ou cole-o usando **`Copy URL`**) em um perfil de navegador conectado àquela conta Google específica para concluir a verificação. Assim que uma requisição for concluída com sucesso nessa conta, o alerta desaparece automaticamente.
+
 ---
 
 ## Valor do Plano & Comparação com Concorrentes
