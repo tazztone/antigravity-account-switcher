@@ -272,6 +272,29 @@ func (h *ProxyHandler) Broadcaster() domain.EventBroadcaster {
 	return h.eventBroadcaster
 }
 
+// emitEvent records the event to the repository (populating event.ID) before broadcasting it.
+func (h *ProxyHandler) emitEvent(event *domain.ProxyEvent) {
+	if event == nil || (h.eventBroadcaster == nil && h.eventRepo == nil) {
+		return
+	}
+	if h.eventRepo != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = h.eventRepo.Record(ctx, event)
+		cancel()
+	}
+	if h.eventBroadcaster != nil {
+		h.eventBroadcaster.Broadcast(event)
+	}
+}
+
+func (h *ProxyHandler) emitUpstreamError(acc *domain.Account, model, requestPath string, statusCode int, contentEncoding string, body []byte) {
+	info := ParseUpstreamError(statusCode, contentEncoding, body)
+	if info == nil {
+		return
+	}
+	h.emitEvent(BuildUpstreamErrorEvent(acc, model, requestPath, info))
+}
+
 // upstreamURL resolves the Cloud Code PA destination for a request, appending the
 // original path to any configured base path and preserving raw path and query.
 func (h *ProxyHandler) upstreamURL(r *http.Request, path, query string) url.URL {
@@ -907,6 +930,7 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if IsExhaustionResponse(resp.StatusCode, bodyBytes) {
 					isExhausted = true
 				} else {
+					h.emitUpstreamError(currentAcc, currentModel, currentPath, resp.StatusCode, resp.Header.Get("Content-Encoding"), bodyBytes)
 					// Non-quota 403 Forbidden passthrough: stream prefix + rest of body without truncating
 					defer resp.Body.Close()
 					copyResponseHeaders(w.Header(), resp.Header)
@@ -1040,6 +1064,19 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Non-exhausted upstream response (e.g. 200 OK, 400, 500)
+		if isCloudCode && !isPassThrough && currentAcc != nil && resp.StatusCode >= 400 {
+			errPrefix, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+			h.emitUpstreamError(currentAcc, currentModel, currentPath, resp.StatusCode, resp.Header.Get("Content-Encoding"), errPrefix)
+			origBody := resp.Body
+			resp.Body = struct {
+				io.Reader
+				io.Closer
+			}{
+				Reader: io.MultiReader(bytes.NewReader(errPrefix), origBody),
+				Closer: origBody,
+			}
+		}
+
 		copyResponseHeaders(w.Header(), resp.Header)
 
 		isRespSSE := isSSE || strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
@@ -1057,7 +1094,7 @@ func (h *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		if isRespSSE {
 			telemetry := ExtractRequestTelemetry(r.Header, currentBody, currentModel, origModel)
-			_ = StreamAndInterceptSSEWithMeta(ctx, w, resp.Body, accID, currentPath, &telemetry, h.metricsRepo, h.eventBroadcaster)
+			_ = streamAndInterceptSSE(ctx, w, resp.Body, accID, currentPath, &telemetry, h.metricsRepo, h.eventBroadcaster, h.eventRepo, currentAcc)
 			_ = resp.Body.Close()
 			return
 		}

@@ -77,6 +77,21 @@ func StreamAndInterceptSSEWithMeta(
 	metricsRepo domain.MetricsRepository,
 	eventBroadcaster domain.EventBroadcaster,
 ) error {
+	return streamAndInterceptSSE(ctx, w, upstreamBody, accountID, requestPath, meta, metricsRepo, eventBroadcaster, nil, nil)
+}
+
+func streamAndInterceptSSE(
+	ctx context.Context,
+	w http.ResponseWriter,
+	upstreamBody io.Reader,
+	accountID string,
+	requestPath string,
+	meta *RequestTelemetry,
+	metricsRepo domain.MetricsRepository,
+	eventBroadcaster domain.EventBroadcaster,
+	eventRepo domain.EventRepository,
+	acc *domain.Account,
+) error {
 	flusher, isFlusher := w.(http.Flusher)
 	bufR := bufio.NewReader(upstreamBody)
 	var bodyReader io.Reader = bufR
@@ -91,6 +106,7 @@ func StreamAndInterceptSSEWithMeta(
 	reader := bufio.NewReader(bodyReader)
 	var capturedUsage *RawUsageMetadata
 	var capturedModelVersion string
+	var emittedStreamErr bool
 
 	// Resilience: In defer, if capturedUsage != nil, persist asynchronously
 	// with a detached context so mid-stream disconnects never drop token metrics.
@@ -105,9 +121,9 @@ func StreamAndInterceptSSEWithMeta(
 
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
-			// Check for SSE data line containing usageMetadata or modelVersion before writing,
+			// Check for SSE data line containing usageMetadata, modelVersion, or error before writing,
 			// ensuring that if the downstream write fails due to client abort,
-			// we have already parsed the usage metadata for persistence.
+			// we have already parsed the metadata for persistence.
 			trimmed := bytes.TrimSpace(line)
 			if bytes.HasPrefix(trimmed, []byte("data:")) {
 				dataContent := bytes.TrimSpace(bytes.TrimPrefix(trimmed, []byte("data:")))
@@ -119,6 +135,30 @@ func StreamAndInterceptSSEWithMeta(
 					}
 					if mVer != "" {
 						capturedModelVersion = mVer
+					}
+				}
+				if !emittedStreamErr && bytes.Contains(dataContent, []byte(`"error"`)) {
+					if info := ParseUpstreamError(0, "", dataContent); info != nil && (info.ValidationRequired || info.Message != "" || info.Reason != "") {
+						emittedStreamErr = true
+						accForErr := acc
+						if accForErr == nil && accountID != "" {
+							accForErr = &domain.Account{ID: accountID}
+						}
+						reqModel := ""
+						if meta != nil {
+							reqModel = meta.RequestedModel
+						}
+						ev := BuildUpstreamErrorEvent(accForErr, reqModel, requestPath, info)
+						if ev != nil {
+							if eventRepo != nil {
+								recCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+								_ = eventRepo.Record(recCtx, ev)
+								cancel()
+							}
+							if eventBroadcaster != nil {
+								eventBroadcaster.Broadcast(ev)
+							}
+						}
 					}
 				}
 			}

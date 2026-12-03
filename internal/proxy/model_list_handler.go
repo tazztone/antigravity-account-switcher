@@ -313,7 +313,14 @@ func (h *ProxyHandler) fetchModelListForAccount(
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		if resp.StatusCode == http.StatusForbidden {
+			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+			if info := ParseUpstreamError(resp.StatusCode, resp.Header.Get("Content-Encoding"), errBody); info != nil && info.ValidationRequired {
+				h.emitEvent(BuildUpstreamErrorEvent(acc, "", r.URL.Path, info))
+			}
+		} else {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		}
 		return nil, fmt.Errorf("model list request for account %s returned status %d", acc.ID, resp.StatusCode)
 	}
 	return decodeModelListBody(resp)
