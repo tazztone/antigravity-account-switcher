@@ -413,7 +413,6 @@
         if (pl === 'pro') return 'Pro';
         if (pl === 'flash') return 'Flash';
         if (pl === 'lite') return 'Lite';
-        if (pl === 'argon') return 'Argon';
         return p.charAt(0).toUpperCase() + p.slice(1);
       }).join(' ');
     }

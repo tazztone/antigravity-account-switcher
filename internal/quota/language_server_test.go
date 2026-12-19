@@ -22,6 +22,7 @@ func TestDefaultModelCatalog(t *testing.T) {
 	foundGemini := false
 	foundClaude := false
 	foundGPT := false
+	foundGemini4 := map[string]bool{}
 
 	for _, m := range catalog {
 		if m.ID == "" {
@@ -30,8 +31,16 @@ func TestDefaultModelCatalog(t *testing.T) {
 		if m.DisplayName == "" {
 			t.Errorf("expected non-empty display name for %s", m.ID)
 		}
+		if strings.HasPrefix(m.ID, "gemini-4-argon") {
+			t.Errorf("retired model %s should not be in DefaultModelCatalog", m.ID)
+		}
 		if m.Category == "gemini" {
 			foundGemini = true
+			for _, tier := range []string{"helium", "hydrogen", "neon", "carbon"} {
+				if strings.HasPrefix(m.ID, "gemini-4-"+tier+"-") {
+					foundGemini4[tier] = true
+				}
+			}
 		}
 		if m.Category == "claude_gpt" {
 			if m.ID == "claude-sonnet-4-6" {
@@ -45,6 +54,11 @@ func TestDefaultModelCatalog(t *testing.T) {
 
 	if !foundGemini {
 		t.Error("expected at least one Gemini model in catalog")
+	}
+	for _, tier := range []string{"helium", "hydrogen", "neon", "carbon"} {
+		if !foundGemini4[tier] {
+			t.Errorf("expected active Gemini 4 tier %q in catalog", tier)
+		}
 	}
 	if !foundClaude {
 		t.Error("expected claude-sonnet-4-6 in catalog")
