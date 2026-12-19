@@ -271,6 +271,34 @@ func TestPricing_Gemini90PctCacheAndLongContextTiers(t *testing.T) {
 	}
 }
 
+func TestPricing_GeminiHelium(t *testing.T) {
+	catalog := metrics.DefaultModelPricing()
+
+	for _, id := range []string{"gemini-4-helium", "gemini-4-helium-high", "gemini-4-helium-xhigh", "models/gemini-4-helium-minimal", "gemini-helium"} {
+		p, ok := metrics.ResolveModelPricing(id, catalog)
+		if !ok {
+			t.Fatalf("expected pricing match for %q", id)
+		}
+		if p.InputPerMillion != 1.50 || p.CachedInputPerMillion != 0.075 || p.OutputPerMillion != 7.50 {
+			t.Fatalf("unexpected pricing for %q: %+v", id, p)
+		}
+	}
+
+	p, _ := metrics.ResolveModelPricing("gemini-4-helium-high", catalog)
+	m := &domain.TokenMetric{
+		Model:               "gemini-4-helium-high",
+		PromptTokens:        250_000,
+		CachedContentTokens: 200_000,
+		CandidatesTokens:    100_000,
+		TotalTokens:         350_000,
+	}
+	c := metrics.ComputeMetricCost(m, p, true)
+	wantUSD := (50_000*1.50 + 200_000*0.075 + 100_000*7.50) / 1e6
+	if math.Abs(c.APIValueUSD-wantUSD) > 1e-12 {
+		t.Fatalf("Gemini Helium >200k should remain flat: got %v, want %v", c.APIValueUSD, wantUSD)
+	}
+}
+
 func TestValueService_PreWindowAnchorAndCrossSourceContinuity(t *testing.T) {
 	svc, accRepo, quotaRepo, metricsRepo, _ := setupValueTestService(t)
 	ctx := context.Background()
