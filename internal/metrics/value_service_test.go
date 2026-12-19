@@ -127,7 +127,7 @@ func TestValueService_MonotonicCalibrationAndPoolAggregation(t *testing.T) {
 		{AccountID: "acc-a", BucketID: "acc-a-3p-weekly", Category: "claude_gpt", Window: "weekly", RemainingFraction: 1.00, ResetTime: resetEpoch2, Source: "cloud_code", CapturedAt: tStart.Add(40 * time.Minute)},
 		{AccountID: "acc-a", BucketID: "acc-a-3p-weekly", Category: "claude_gpt", Window: "weekly", RemainingFraction: 0.90, ResetTime: resetEpoch2, Source: "cloud_code", CapturedAt: tStart.Add(50 * time.Minute)},
 		{AccountID: "acc-a", BucketID: "acc-a-3p-weekly", Category: "claude_gpt", Window: "weekly", RemainingFraction: 0.80, ResetTime: resetEpoch2, Source: "cloud_code", CapturedAt: tStart.Add(70 * time.Minute)},
-		// Gemini weekly for acc-a: 1.00 -> 0.80 (delta 0.20) with $10.00 Gemini burn -> implied $50/wk
+		// Gemini weekly for acc-a: 1.00 -> 0.80 (delta 0.20) with $7.50 Gemini burn -> implied $37.50/wk
 		{AccountID: "acc-a", BucketID: "acc-a-gemini-weekly", Category: "gemini", Window: "weekly", RemainingFraction: 1.00, ResetTime: resetEpoch1, Source: "cloud_code", CapturedAt: tStart},
 		{AccountID: "acc-a", BucketID: "acc-a-gemini-weekly", Category: "gemini", Window: "weekly", RemainingFraction: 0.80, ResetTime: resetEpoch1, Source: "cloud_code", CapturedAt: tStart.Add(25 * time.Minute)},
 		// Account B: Claude weekly drops 0.90 -> 0.80 (delta 0.10) with $6.00 API burn -> implied $60/wk (pool avg Claude weekly = ($40+$60)/2 = $50/wk)
@@ -149,7 +149,7 @@ func TestValueService_MonotonicCalibrationAndPoolAggregation(t *testing.T) {
 			&domain.TokenMetric{AccountID: "acc-a", Model: "claude-opus-5-5-high", PromptTokens: 200_000, TotalTokens: 200_000, Timestamp: tStart.Add(60 * time.Minute)},
 		)
 	}
-	// Gemini 4 Hydrogen: $1.25/1M in, $10/1M out. 5 x 200,000 output tokens = 1,000,000 = $10.00!
+	// Gemini 4 Hydrogen: $1.50/1M in, $7.50/1M out. 5 x 200,000 output tokens = 1,000,000 = $7.50!
 	for i := 0; i < 5; i++ {
 		testMetrics = append(testMetrics, &domain.TokenMetric{AccountID: "acc-a", Model: "gemini-4-hydrogen-high", CandidatesTokens: 200_000, TotalTokens: 200_000, Timestamp: tStart.Add(15 * time.Minute)})
 	}
@@ -174,9 +174,9 @@ func TestValueService_MonotonicCalibrationAndPoolAggregation(t *testing.T) {
 	if report.PoolSummary.TotalAccounts != 2 || report.PoolSummary.AIProAccounts != 2 {
 		t.Fatalf("expected 2 AI Pro accounts, got %+v", report.PoolSummary)
 	}
-	// Total realized = $4 + $4 + $10 + $6 = $24.00
-	if math.Abs(report.PoolSummary.RealizedAPIUSD-24.0) > 1e-6 {
-		t.Fatalf("RealizedAPIUSD = %v, want 24.0", report.PoolSummary.RealizedAPIUSD)
+	// Total realized = $4 + $4 + $7.50 + $6 = $21.50
+	if math.Abs(report.PoolSummary.RealizedAPIUSD-21.50) > 1e-6 {
+		t.Fatalf("RealizedAPIUSD = %v, want 21.50", report.PoolSummary.RealizedAPIUSD)
 	}
 	// Delta-weighted MLE = ($8 + $6) / (0.20 + 0.10) = 46.666667
 	wantClaudeMLE := 14.0 / 0.30
@@ -189,10 +189,10 @@ func TestValueService_MonotonicCalibrationAndPoolAggregation(t *testing.T) {
 	if report.PoolSummary.MaxClaudeWeeklyCapUSD == nil || math.Abs(*report.PoolSummary.MaxClaudeWeeklyCapUSD-60.0) > 1e-4 {
 		t.Fatalf("MaxClaudeWeeklyCapUSD = %v, want 60.0", report.PoolSummary.MaxClaudeWeeklyCapUSD)
 	}
-	if report.PoolSummary.AvgGeminiWeeklyCapUSD == nil || math.Abs(*report.PoolSummary.AvgGeminiWeeklyCapUSD-50.0) > 1e-4 {
-		t.Fatalf("AvgGeminiWeeklyCapUSD = %v, want 50.0", report.PoolSummary.AvgGeminiWeeklyCapUSD)
+	if report.PoolSummary.AvgGeminiWeeklyCapUSD == nil || math.Abs(*report.PoolSummary.AvgGeminiWeeklyCapUSD-37.50) > 1e-4 {
+		t.Fatalf("AvgGeminiWeeklyCapUSD = %v, want 37.50", report.PoolSummary.AvgGeminiWeeklyCapUSD)
 	}
-	wantCombined := wantClaudeMLE + 50.0
+	wantCombined := wantClaudeMLE + 37.50
 	if report.PoolSummary.AvgCombinedWeeklyCapUSD == nil || math.Abs(*report.PoolSummary.AvgCombinedWeeklyCapUSD-wantCombined) > 1e-4 {
 		t.Fatalf("AvgCombinedWeeklyCapUSD = %v, want %v", report.PoolSummary.AvgCombinedWeeklyCapUSD, wantCombined)
 	}
@@ -214,9 +214,9 @@ func TestPricing_Gemini90PctCacheAndLongContextTiers(t *testing.T) {
 	catalog := metrics.DefaultModelPricing()
 
 	// 1. 90% cache discount defaults on Gemini Pro, Flash, and Flash-Lite
-	pPro, ok := metrics.ResolveModelPricing("gemini-4-hydrogen", catalog)
+	pPro, ok := metrics.ResolveModelPricing("gemini-3-pro", catalog)
 	if !ok || pPro.CachedInputPerMillion != 0.125 {
-		t.Fatalf("expected gemini-4-hydrogen cached $0.125, got %+v", pPro)
+		t.Fatalf("expected gemini-3-pro cached $0.125, got %+v", pPro)
 	}
 	pFlash, ok := metrics.ResolveModelPricing("gemini-3.8-flash", catalog)
 	if !ok || pFlash.CachedInputPerMillion != 0.03 {
@@ -229,7 +229,7 @@ func TestPricing_Gemini90PctCacheAndLongContextTiers(t *testing.T) {
 
 	// 2. Gemini Pro request > 200k prompt tokens applies 2.0x input/cached and 1.5x output
 	mLongGemini := &domain.TokenMetric{
-		Model:               "gemini-4-hydrogen",
+		Model:               "gemini-3-pro",
 		PromptTokens:        250_000,
 		CachedContentTokens: 200_000, // 50k uncached ($2.50/1M), 200k cached ($0.25/1M)
 		CandidatesTokens:    100_000, // 100k output ($15.00/1M)
@@ -271,31 +271,54 @@ func TestPricing_Gemini90PctCacheAndLongContextTiers(t *testing.T) {
 	}
 }
 
-func TestPricing_GeminiHelium(t *testing.T) {
+func TestPricing_Gemini4Series(t *testing.T) {
 	catalog := metrics.DefaultModelPricing()
 
-	for _, id := range []string{"gemini-4-helium", "gemini-4-helium-high", "gemini-4-helium-xhigh", "models/gemini-4-helium-minimal", "gemini-helium"} {
-		p, ok := metrics.ResolveModelPricing(id, catalog)
-		if !ok {
-			t.Fatalf("expected pricing match for %q", id)
-		}
-		if p.InputPerMillion != 1.50 || p.CachedInputPerMillion != 0.075 || p.OutputPerMillion != 7.50 {
-			t.Fatalf("unexpected pricing for %q: %+v", id, p)
-		}
+	cases := []struct {
+		id     string
+		in     float64
+		cached float64
+		out    float64
+	}{
+		{"gemini-4-helium", 1.50, 0.075, 7.50},
+		{"gemini-4-helium-high", 1.50, 0.075, 7.50},
+		{"gemini-4-helium-xhigh", 1.50, 0.075, 7.50},
+		{"models/gemini-4-helium-minimal", 1.50, 0.075, 7.50},
+		{"gemini-helium", 1.50, 0.075, 7.50},
+		{"gemini-4-hydrogen", 1.50, 0.075, 7.50},
+		{"gemini-4-hydrogen-high", 1.50, 0.075, 7.50},
+		{"gemini-4-neon", 3.00, 0.15, 15.00},
+		{"gemini-4-neon-xhigh", 3.00, 0.15, 15.00},
+		{"gemini-4-carbon", 4.00, 0.20, 20.00},
+		{"gemini-4-argon", 4.00, 0.20, 20.00},
+		{"models/gemini-4-argon-medium", 4.00, 0.20, 20.00},
 	}
 
-	p, _ := metrics.ResolveModelPricing("gemini-4-helium-high", catalog)
-	m := &domain.TokenMetric{
-		Model:               "gemini-4-helium-high",
-		PromptTokens:        250_000,
-		CachedContentTokens: 200_000,
-		CandidatesTokens:    100_000,
-		TotalTokens:         350_000,
-	}
-	c := metrics.ComputeMetricCost(m, p, true)
-	wantUSD := (50_000*1.50 + 200_000*0.075 + 100_000*7.50) / 1e6
-	if math.Abs(c.APIValueUSD-wantUSD) > 1e-12 {
-		t.Fatalf("Gemini Helium >200k should remain flat: got %v, want %v", c.APIValueUSD, wantUSD)
+	for _, tc := range cases {
+		p, ok := metrics.ResolveModelPricing(tc.id, catalog)
+		if !ok {
+			t.Fatalf("expected pricing match for %q", tc.id)
+		}
+		if p.InputPerMillion != tc.in || p.CachedInputPerMillion != tc.cached || p.OutputPerMillion != tc.out {
+			t.Fatalf("unexpected pricing for %q: got %+v, want in=%v cached=%v out=%v", tc.id, p, tc.in, tc.cached, tc.out)
+		}
+		if p.LongContextThreshold != 0 {
+			t.Fatalf("expected flat 1M pricing (LongContextThreshold=0) for %q, got %d", tc.id, p.LongContextThreshold)
+		}
+
+		// >200k prompt tokens must stay flat (no 2x/1.5x multiplier).
+		m := &domain.TokenMetric{
+			Model:               tc.id,
+			PromptTokens:        250_000,
+			CachedContentTokens: 200_000,
+			CandidatesTokens:    100_000,
+			TotalTokens:         350_000,
+		}
+		c := metrics.ComputeMetricCost(m, p, true)
+		wantUSD := (50_000*tc.in + 200_000*tc.cached + 100_000*tc.out) / 1e6
+		if math.Abs(c.APIValueUSD-wantUSD) > 1e-12 {
+			t.Fatalf("%q >200k USD = %v, want %v (flat)", tc.id, c.APIValueUSD, wantUSD)
+		}
 	}
 }
 

@@ -22,14 +22,14 @@ var defaultModelPricingCatalog = []domain.ModelPricing{
 	{ModelPattern: "claude-haiku", DisplayName: "Claude Haiku", InputPerMillion: 1.00, CachedInputPerMillion: 0.10, CacheWritePerMillion: 1.25, OutputPerMillion: 5.00},
 	// OpenAI / GPT-OSS
 	{ModelPattern: "gpt-oss-120b", DisplayName: "GPT-OSS 120B", InputPerMillion: 0.15, CachedInputPerMillion: 0.04, CacheWritePerMillion: 0.00, OutputPerMillion: 0.60},
-	// Google Gemini Helium (95% implicit cache discount, flat across 1M context)
+	// Google Gemini 4 series (95% implicit cache discount, flat across 1M context; cache writes $0 until Jan 12, 2027)
 	{ModelPattern: "gemini-4-helium", DisplayName: "Gemini 4 Helium", InputPerMillion: 1.50, CachedInputPerMillion: 0.075, CacheWritePerMillion: 0.00, OutputPerMillion: 7.50},
 	{ModelPattern: "gemini-helium", DisplayName: "Gemini Helium", InputPerMillion: 1.50, CachedInputPerMillion: 0.075, CacheWritePerMillion: 0.00, OutputPerMillion: 7.50},
-	// Google Gemini Pro & 4-series tiers (90% cache discount; 2x input/cached, 1.5x output above 200k prompt tokens)
-	{ModelPattern: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen", InputPerMillion: 1.25, CachedInputPerMillion: 0.125, CacheWritePerMillion: 0.00, OutputPerMillion: 10.00, LongContextThreshold: 200_000, LongContextInputMultiplier: 2.0, LongContextOutputMultiplier: 1.5},
-	{ModelPattern: "gemini-4-neon", DisplayName: "Gemini 4 Neon", InputPerMillion: 1.25, CachedInputPerMillion: 0.125, CacheWritePerMillion: 0.00, OutputPerMillion: 10.00, LongContextThreshold: 200_000, LongContextInputMultiplier: 2.0, LongContextOutputMultiplier: 1.5},
-	{ModelPattern: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", InputPerMillion: 1.25, CachedInputPerMillion: 0.125, CacheWritePerMillion: 0.00, OutputPerMillion: 10.00, LongContextThreshold: 200_000, LongContextInputMultiplier: 2.0, LongContextOutputMultiplier: 1.5},
-	{ModelPattern: "gemini-4-argon", DisplayName: "Gemini 4 Argon", InputPerMillion: 1.25, CachedInputPerMillion: 0.125, CacheWritePerMillion: 0.00, OutputPerMillion: 10.00, LongContextThreshold: 200_000, LongContextInputMultiplier: 2.0, LongContextOutputMultiplier: 1.5},
+	{ModelPattern: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen", InputPerMillion: 1.50, CachedInputPerMillion: 0.075, CacheWritePerMillion: 0.00, OutputPerMillion: 7.50},
+	{ModelPattern: "gemini-4-neon", DisplayName: "Gemini 4 Neon", InputPerMillion: 3.00, CachedInputPerMillion: 0.15, CacheWritePerMillion: 0.00, OutputPerMillion: 15.00},
+	{ModelPattern: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", InputPerMillion: 4.00, CachedInputPerMillion: 0.20, CacheWritePerMillion: 0.00, OutputPerMillion: 20.00},
+	{ModelPattern: "gemini-4-argon", DisplayName: "Gemini 4 Argon", InputPerMillion: 4.00, CachedInputPerMillion: 0.20, CacheWritePerMillion: 0.00, OutputPerMillion: 20.00},
+	// Google Gemini Pro (90% cache discount; 2x input/cached, 1.5x output above 200k prompt tokens)
 	{ModelPattern: "gemini-3-pro", DisplayName: "Gemini 3 Pro", InputPerMillion: 1.25, CachedInputPerMillion: 0.125, CacheWritePerMillion: 0.00, OutputPerMillion: 10.00, LongContextThreshold: 200_000, LongContextInputMultiplier: 2.0, LongContextOutputMultiplier: 1.5},
 	{ModelPattern: "gemini-2.5-pro", DisplayName: "Gemini 2.5 Pro", InputPerMillion: 1.25, CachedInputPerMillion: 0.125, CacheWritePerMillion: 0.00, OutputPerMillion: 10.00, LongContextThreshold: 200_000, LongContextInputMultiplier: 2.0, LongContextOutputMultiplier: 1.5},
 	// Google Gemini Flash & Flash-Lite (90% cache discount, flat across context window)
