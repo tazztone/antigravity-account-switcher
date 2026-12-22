@@ -178,20 +178,21 @@ antigravity-account-switcher stop --port 1831
 ./scripts/reinstall.sh --restart  # ou: make reinstall-restart
 ```
 
-Crie `~/.local/bin/agy2` (inicia o `serve` se estiver parado e injeta as variáveis do proxy):
+Crie `~/.local/bin/agy2` (inicia o `serve` se estiver parado e define apenas `CLOUD_CODE_URL`):
 ```bash
 #!/usr/bin/env bash
 curl -s -m 1 -f http://127.0.0.1:1831/api/status >/dev/null 2>&1 || {
   antigravity-account-switcher serve --port 1831 >/tmp/antigravity-switcher.log 2>&1 &
   sleep 0.3
 }
-export HTTP_PROXY="http://127.0.0.1:1831" HTTPS_PROXY="http://127.0.0.1:1831" CLOUD_CODE_URL="http://127.0.0.1:1831" NO_PROXY="localhost,127.0.0.1,::1,speech.googleapis.com"
+unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
+export CLOUD_CODE_URL="http://127.0.0.1:1831"
 exec agy "$@"
 ```
 *(Torne executável: `chmod +x ~/.local/bin/agy2`)*
 
 > [!NOTE]
-> `CLOUD_CODE_URL` redireciona chamadas gRPC-Web internas para o switcher; `NO_PROXY` mantém o tráfego de IPC local e reconhecimento de voz (`speech.googleapis.com`).
+> Apenas `CLOUD_CODE_URL` já redireciona as chamadas do Cloud Code para o switcher (failover e telemetria). Omitir `HTTP_PROXY`/`HTTPS_PROXY` é intencional: o handler `CONNECT` do switcher é um túnel TCP bruto sem interceptação TLS, então definir variáveis de proxy globais apenas quebra ferramentas filhas (`curl`, `git`, `gh`, servidores MCP) se o `serve` reiniciar. (`NO_PROXY` e o túnel `CONNECT` continuam relevantes apenas em `launch`/`wrap`.)
 > `agy2` e `codium2` podem rodar simultaneamente compartilhando o mesmo daemon `serve` em `http://127.0.0.1:1831`. Use `./scripts/restart.sh` (ou `make restart`) e `./scripts/reinstall.sh --restart` (ou `make reinstall-restart`) para reiniciar o daemon sem precisar reiniciar o VSCodium ou o `agy`.
 
 ---
@@ -200,8 +201,8 @@ exec agy "$@"
 
 Se você usa a extensão oficial [Antigravity para VS Code / VSCodium](https://antigravity.google/docs/ide/extensions/vscode/):
 
-### 1. Isolar Terminais Integrados (Acesso Direto à Internet)
-Garanta que comandos no terminal do editor (`git`, `npm`, `curl`, etc.) conectem-se diretamente à internet sem passar pelo proxy adicionando ao `~/.config/VSCodium/User/settings.json` (ou `settings.json` do Code):
+### 1. Isolar Terminais Integrados (`agy` Direto e Internet)
+Garanta que o `agy` comum e comandos no terminal do editor continuem diretos (sem herdar `CLOUD_CODE_URL` — ou variáveis de proxy caso também use `launch`/`wrap`) adicionando ao `~/.config/VSCodium/User/settings.json` (ou `settings.json` do Code):
 
 ```json
   "terminal.integrated.env.linux": {
@@ -216,7 +217,7 @@ Garanta que comandos no terminal do editor (`git`, `npm`, `curl`, etc.) conectem
 ```
 
 ### 2. Wrapper com Inicialização Automática (`codium2`)
-Crie `~/.local/bin/codium2` (inicia o `serve` se estiver parado e injeta as variáveis do proxy no backend da extensão):
+Crie `~/.local/bin/codium2` (inicia o `serve` se estiver parado e define apenas `CLOUD_CODE_URL` para o backend da extensão, sem `HTTP(S)_PROXY`):
 
 ```bash
 #!/usr/bin/env bash
@@ -224,7 +225,8 @@ curl -s -m 1 -f http://127.0.0.1:1831/api/status >/dev/null 2>&1 || {
   antigravity-account-switcher serve --port 1831 >/tmp/antigravity-switcher.log 2>&1 &
   sleep 0.3
 }
-export HTTP_PROXY="http://127.0.0.1:1831" HTTPS_PROXY="http://127.0.0.1:1831" CLOUD_CODE_URL="http://127.0.0.1:1831" NO_PROXY="localhost,127.0.0.1,::1,speech.googleapis.com"
+unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
+export CLOUD_CODE_URL="http://127.0.0.1:1831"
 exec codium "$@"
 ```
 *(Torne executável: `chmod +x ~/.local/bin/codium2`)*
@@ -237,8 +239,8 @@ Crie `~/.local/share/applications/com.visualstudio.CodeOSS.desktop` para que o G
 Name=Codium 2
 Comment=VSCodium with Antigravity Account Switcher Proxy
 GenericName=Text Editor
-Exec=/home/tazztone/.local/bin/codium2 %F
-Icon=/home/tazztone/.local/share/icons/codium2.png
+Exec=/home/<user>/.local/bin/codium2 %F
+Icon=/home/<user>/.local/share/icons/codium2.png
 Type=Application
 StartupNotify=true
 StartupWMClass=VSCodium
@@ -249,10 +251,81 @@ Keywords=vscodium;codium;codium2;antigravity;vscode;
 
 [Desktop Action new-empty-window]
 Name=New Empty Window
-Exec=/home/tazztone/.local/bin/codium2 --new-window %F
-Icon=/home/tazztone/.local/share/icons/codium2.png
+Exec=/home/<user>/.local/bin/codium2 --new-window %F
+Icon=/home/<user>/.local/share/icons/codium2.png
 ```
 Execute `update-desktop-database ~/.local/share/applications/` para registrar.
+
+---
+
+## Headless / Remote Control (`systemd`) e Host Compartilhado
+
+Para executar o `antigravity-account-switcher` de forma persistente no boot junto com o `agy remote-control`:
+
+### 1. Serviço de Usuário `systemd` (`antigravity-switcher.service`)
+Crie `~/.config/systemd/user/antigravity-switcher.service` (habilite `loginctl enable-linger "$USER"` para iniciar no boot sem login):
+
+```ini
+[Unit]
+Description=Antigravity Account Switcher proxy daemon
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/antigravity-account-switcher serve --bind 127.0.0.1 --port 1831
+ExecStartPost=/bin/sh -c 'for _ in $(seq 1 30); do curl -sf -m 1 http://127.0.0.1:1831/api/status >/dev/null && exit 0; sleep 0.2; done; exit 1'
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=default.target
+```
+
+Depois habilite:
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now antigravity-switcher.service
+```
+
+### 2. Conectar `agy remote-control` via Drop-In
+No Linux desktop, `agy remote-control start` exige um token em arquivo (o GNOME Keyring não é usado pelo daemon de boot). Execute `agy login` uma vez se solicitado, depois registre o daemon e adicione um drop-in que sobrevive a futuras execuções de `agy remote-control start`:
+
+```bash
+agy remote-control start --name <instance-name>
+mkdir -p ~/.config/systemd/user/antigravity-cli-daemon.service.d
+cat <<'EOF' > ~/.config/systemd/user/antigravity-cli-daemon.service.d/switcher.conf
+[Unit]
+Wants=antigravity-switcher.service
+After=antigravity-switcher.service
+
+[Service]
+Environment="CLOUD_CODE_URL=http://127.0.0.1:1831"
+EOF
+systemctl --user daemon-reload
+systemctl --user restart antigravity-cli-daemon.service
+```
+
+> [!TIP]
+> Em servidores headless, adicione contas com `antigravity-account-switcher add-account --no-browser`.
+
+### 3. Compartilhar um Host Sempre Ligado via Túnel SSH Restrito
+Mantenha o switcher vinculado estritamente a `127.0.0.1:1831` — **não** o exponha diretamente em um IP da LAN: o painel/API não possui autenticação e `isAllowedMutationOrigin` rejeita mutações cujo `Origin` não seja `127.0.0.1`, `localhost` ou `::1` (`403`).
+
+Para compartilhar um único switcher sempre ligado entre várias máquinas (com um único poller de cotas e estado 429 compartilhado):
+1. No **servidor**, autorize uma chave ED25519 dedicada em `authorized_keys` restrita apenas a port-forwarding:
+   ```text
+   restrict,port-forwarding,permitopen="127.0.0.1:1831",command="/bin/false" ssh-ed25519 <PUBKEY> switcher-tunnel@<client>
+   ```
+2. No **cliente**, execute uma unidade de túnel `systemd` (`antigravity-switcher-tunnel.service`) encaminhando `127.0.0.1:1831` para o servidor:
+   ```ini
+   ExecStart=/usr/bin/ssh -N -T -i %h/.ssh/id_ed25519_tunnel -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -L 127.0.0.1:1831:127.0.0.1:1831 <user>@<server-ip>
+   Restart=always
+   RestartSec=5s
+   ```
+3. Aponte wrappers do cliente (`agy2`, `codium2`) e `antigravity-cli-daemon.service.d/switcher.conf` para `antigravity-switcher-tunnel.service` (`Wants=`/`After=`) e `CLOUD_CODE_URL=http://127.0.0.1:1831`, sem iniciar um daemon `serve` local (evitando split-brain).
 
 ---
 
@@ -411,7 +484,7 @@ antigravity-account-switcher config set fallback_secondary_enabled true
                |          Antigravity 2.0          |
                |    (Processo Filho via Supervisor)|
                +-----------------+-----------------+
-                                 | HTTP_PROXY / CLOUD_CODE_URL
+                                 | CLOUD_CODE_URL (failover; CONNECT pass-through em launch/wrap)
                                  v
 +------------------------------------------------------------------+
 |              ANTIGRAVITY ACCOUNT SWITCHER (Binário Único)        |
@@ -449,7 +522,7 @@ antigravity-account-switcher config set antigravity_bin /caminho/para/antigravit
 ```
 
 #### 2. Isso interfere na digitação por voz (Speech-to-Text) do Antigravity?
-Não. O switcher define automaticamente `NO_PROXY=speech.googleapis.com` e implementa tunelamento TCP bruto via RFC 7231 em conexões `CONNECT`, garantindo latência zero e funcionamento perfeito do áudio.
+Não. Wrappers usando apenas `CLOUD_CODE_URL` não interceptam `speech.googleapis.com`, e `launch`/`wrap` definem automaticamente `NO_PROXY=speech.googleapis.com` com tunelamento TCP bruto via RFC 7231 em conexões `CONNECT`, garantindo latência zero e funcionamento perfeito do áudio.
 
 #### 3. Onde ficam guardados meus tokens e credenciais?
 Os tokens ficam armazenados exclusivamente no seu disco local, no banco SQLite protegido em `~/.config/antigravity-account-switcher/accounts.db`. Nenhuma informação, token ou métrica jamais sai da sua máquina.

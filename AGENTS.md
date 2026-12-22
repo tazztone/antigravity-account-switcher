@@ -45,7 +45,9 @@ Understanding the internal design of Google Antigravity surfaces is crucial when
   - The supervisor explicitly injects `APPIMAGE=<antigravity_bin_path>` into the child process environment to allow seamless updates.
 - **Voice & Speech-to-Text (`speech.googleapis.com`)**:
   - Antigravity communicates with `speech.googleapis.com` for voice input.
-  - To prevent interference, the supervisor injects `NO_PROXY=speech.googleapis.com` and provides raw bidirectional RFC 7231 TCP tunneling on HTTP `CONNECT` requests.
+  - To prevent interference in `launch`/`wrap` mode, `BuildScopedEnv` injects `HTTP(S)_PROXY` + `NO_PROXY=speech.googleapis.com` and `handleConnect` provides raw bidirectional RFC 7231 TCP pass-through tunneling (no TLS interception). Standalone `CLOUD_CODE_URL`-only wrappers and `systemd` daemons bypass `HTTP(S)_PROXY` altogether.
+- **Loopback Security Invariant (`isAllowedMutationOrigin`)**:
+  - The web dashboard/API has no built-in authentication and rejects cross-origin mutation requests whose `Origin` host is not `127.0.0.1`, `localhost`, or `::1` (`403`). Keep `serve` bound to `127.0.0.1` and recommend SSH local forwarding (`permitopen="127.0.0.1:1831"`) for multi-host sharing rather than disabling the origin check.
 - **Model Quotas & Intra-Family Fallback**:
   - In Google Cloud Code PA (`daily-cloudcode-pa.googleapis.com`), different models within the same provider family (e.g. `gemini-2.5-pro` and `gemini-2.5-flash`) operate under separate quota buckets.
   - The fallback engine and configuration validation must allow intra-family model fallback as long as primary and secondary models are distinct (`primary != secondary`).
@@ -61,7 +63,7 @@ The codebase adheres strictly to **Clean Architecture / Hexagonal Principles**:
                       |       Antigravity 2.0       |
                       |  (Electron + Go LangServer) |
                       +--------------+--------------+
-                                     | HTTP_PROXY & CLOUD_CODE_URL
+                                     | CLOUD_CODE_URL (failover) | CONNECT pass-through (launch/wrap)
                                      v
 +-------------------------------------------------------------------------+
 |                  ANTIGRAVITY ACCOUNT SWITCHER (Single Binary)           |
